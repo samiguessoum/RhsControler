@@ -62,7 +62,8 @@ const LEGENDE_INSECTES = [
 const LEGENDE_TYPES = [
   { code: 'FK',    label: 'Fly Killer',      description: 'Destructeur d\'insectes volants (lampe UV)' },
   { code: 'Boite', label: 'Boîte appât',     description: 'Station d\'appâtage rodenticide' },
-  { code: 'Piège', label: 'Piège mécanique', description: 'Piège à glu ou piège mécanique' },
+  { code: 'Piège', label: 'Piège mécanique', description: 'Piège mécanique (feuilles « Pièges »)' },
+  { code: 'Colle', label: 'Plaque de colle', description: 'Piège à glu / plaque de colle (feuilles « Colles »)' },
 ];
 
 // ── Styles ExcelJS ────────────────────────────────────────────────────────────

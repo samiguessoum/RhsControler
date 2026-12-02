@@ -1378,23 +1378,22 @@ export const commerceController = {
           }
         }
 
-        // Correction d'une facture validée : on annule les mouvements de stock des anciennes lignes
-        // puis on applique ceux des nouvelles (factures de vente de produits uniquement, comme à la validation)
-        if (isCorrectionApresValidation) {
-          const typeDocumentFinal = data.typeDocument !== undefined ? (data.typeDocument || null) : existing.typeDocument;
-          const avaitStock = existing.type === 'FACTURE' && existing.typeDocument !== 'SERVICE';
-          const aStock = existing.type === 'FACTURE' && typeDocumentFinal !== 'SERVICE';
-          if (req.user?.id && (lignesData || avaitStock !== aStock) && (avaitStock || aStock)) {
-            if (avaitStock) {
-              await stockService.reverseFactureMouvements(existing.id, existing.lignes, req.user.id, undefined, tx);
-            }
-            if (aStock) {
-              const stockResult = await stockService.processFactureValidation(updatedFacture.id, updatedFacture.lignes, req.user.id, undefined, tx);
-              if (!stockResult.success) {
-                throw new Error(`Stock insuffisant : ${stockResult.errors.join(', ')}`);
-              }
+        // Correction d'une facture validée dont les lignes changent : on remet en stock ce qui a
+        // réellement été sorti pour cette facture, puis on sort les quantités des nouvelles lignes.
+        // Une facture qui n'avait aucun effet sur le stock n'en a toujours pas.
+        if (isCorrectionApresValidation && lignesData && existing.type === 'FACTURE' && req.user?.id) {
+          const reprise = await stockService.reverseNetFactureMouvements(existing.id, req.user.id, tx);
+          if (reprise.errors.length > 0) {
+            throw new AppError(400, `Correction du stock impossible : ${reprise.errors.join(', ')}`);
+          }
+          if (reprise.hadMovements) {
+            const stockResult = await stockService.processFactureValidation(updatedFacture.id, updatedFacture.lignes, req.user.id, undefined, tx);
+            if (!stockResult.success) {
+              throw new AppError(400, `Stock insuffisant : ${stockResult.errors.join(', ')}`);
             }
           }
+        }
+        if (isCorrectionApresValidation) {
           // Le total a pu changer : statut payé / partiellement payé recalculé
           await updateFacturePaiementStatus(updatedFacture.id, tx);
         }
@@ -1437,6 +1436,7 @@ export const commerceController = {
 
       res.json({ facture });
     } catch (error) {
+      if (error instanceof AppError) return next(error);
       logger.error({ err: error }, 'Update facture error');
       const message = error instanceof Error ? error.message : 'Erreur lors de la mise à jour de la facture';
       return next(new AppError(500, message));

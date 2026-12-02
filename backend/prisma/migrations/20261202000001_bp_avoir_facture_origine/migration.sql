@@ -15,7 +15,7 @@ FROM "Facture" f
 WHERE a."type" = 'AVOIR'
   AND a."factureOrigineId" IS NULL
   AND a."notes" ~ '^Avoir sur facture '
-  AND f."ref" = btrim(substring(split_part(a."notes", E'\n', 1) FROM '^Avoir sur facture (.+)$'))
+  AND f."ref" = btrim(substring(split_part(a."notes", E'\n', 1) FROM '^Avoir sur facture (.+)$'), E' \t\r')
   AND f."clientId" = a."clientId";
 
 -- La mention n'est plus nécessaire dans les notes une fois le lien établi
