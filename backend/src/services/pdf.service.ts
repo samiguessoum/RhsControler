@@ -533,6 +533,48 @@ function buildCompteLabel(): string {
   return COMPANY_INFO.banque ? `Compte ${COMPANY_INFO.banque}` : 'Compte';
 }
 
+// Champs du bloc « Émetteur » (identique sur devis, BC, BL, factures et documents fournisseurs)
+function emitterFields(): Array<{ label: string; value?: string | null }> {
+  return [
+    { label: 'RC', value: COMPANY_INFO.rc },
+    { label: 'NIF', value: COMPANY_INFO.nif },
+    { label: 'AI', value: COMPANY_INFO.ai },
+    { label: 'NIS', value: COMPANY_INFO.nis },
+    { label: 'NIN', value: COMPANY_INFO.nin },
+    { label: 'Capital social', value: COMPANY_INFO.capitalSocial },
+    { label: 'Tél', value: COMPANY_INFO.phone },
+    { label: buildCompteLabel(), value: COMPANY_INFO.compte },
+    { label: 'RIB', value: COMPANY_INFO.rib },
+  ];
+}
+
+// Pied de page commun : coordonnées + mentions légales (RC, NIF, AI, NIS, capital)
+function drawLegalFooter(doc: PDFKit.PDFDocument) {
+  const margin = 28;
+  const pageY = doc.page.height - 44;
+  const width = doc.page.width - margin * 2 - 50;
+  const contactLine = [
+    COMPANY_INFO.name,
+    COMPANY_INFO.phone ? `Tél : ${COMPANY_INFO.phone}` : '',
+    COMPANY_INFO.email ? `Email : ${COMPANY_INFO.email}` : '',
+    COMPANY_INFO.website ? `Web : ${COMPANY_INFO.website}` : '',
+  ].filter(Boolean).join('  |  ');
+  const legalLine = [
+    COMPANY_INFO.rc ? `RC : ${COMPANY_INFO.rc}` : '',
+    COMPANY_INFO.nif ? `NIF : ${COMPANY_INFO.nif}` : '',
+    COMPANY_INFO.ai ? `AI : ${COMPANY_INFO.ai}` : '',
+    COMPANY_INFO.nis ? `NIS : ${COMPANY_INFO.nis}` : '',
+    COMPANY_INFO.capitalSocial ? `Capital social : ${COMPANY_INFO.capitalSocial}` : '',
+  ].filter(Boolean).join('  |  ');
+
+  doc.moveTo(margin, pageY - 14).lineTo(doc.page.width - margin, pageY - 14).lineWidth(0.7).strokeColor('#d1d5db').stroke();
+  doc.font('Helvetica').fontSize(7).fillColor('#374151').text(contactLine, margin, pageY - 8, { width, align: 'center', lineBreak: false });
+  if (legalLine) {
+    doc.font('Helvetica').fontSize(6.5).fillColor('#6b7280').text(legalLine, margin, pageY + 4, { width, align: 'center', lineBreak: false });
+  }
+  doc.font('Helvetica').fontSize(7).fillColor('#374151').text('1/1', doc.page.width - margin - 24, pageY - 8, { width: 24, align: 'right', lineBreak: false });
+}
+
 function drawInvoiceParties(doc: PDFKit.PDFDocument, facture: FactureDocument, startY: number): number {
   const margin = 28;
   const y = Math.max(104, startY + 10);
@@ -557,15 +599,7 @@ function drawInvoiceParties(doc: PDFKit.PDFDocument, facture: FactureDocument, s
     .fillColor('#111827')
     .text([COMPANY_INFO.address, [COMPANY_INFO.city, COMPANY_INFO.pays].filter(Boolean).join(', ')].filter(Boolean).join('\n'), margin + 8, y + 25, { width: leftW - 16, lineGap: 1 });
 
-  drawLabeledFields(doc, [
-    { label: 'RC', value: COMPANY_INFO.rc },
-    { label: 'NIF', value: COMPANY_INFO.nif },
-    { label: 'AI', value: COMPANY_INFO.ai },
-    { label: 'NIS', value: COMPANY_INFO.nis },
-    { label: 'NIN', value: (COMPANY_INFO as any).nin },
-    { label: buildCompteLabel(), value: COMPANY_INFO.compte },
-    { label: 'RIB', value: COMPANY_INFO.rib },
-  ], margin + 8, y + 53, leftW - 16);
+  drawLabeledFields(doc, emitterFields(), margin + 8, y + 53, leftW - 16);
 
   const client = facture.client;
   doc.font('Helvetica-Bold')
@@ -640,7 +674,7 @@ function drawInvoiceLinesTable(doc: PDFKit.PDFDocument, facture: FactureDocument
     const libelleHeight = doc.heightOfString(ligne.libelle, { width: cols.designation - 10, lineGap: 1 });
     let descHeight = 0;
     if (ligne.description) {
-      doc.font('Helvetica').fontSize(8);
+      doc.font('Helvetica-Bold').fontSize(8);
       descHeight = doc.heightOfString(ligne.description, { width: cols.designation - 10, lineGap: 1 });
     }
     const rowHeight = Math.max(28, libelleHeight + descHeight + 22);
@@ -655,7 +689,7 @@ function drawInvoiceLinesTable(doc: PDFKit.PDFDocument, facture: FactureDocument
       width: cols.designation - 10,
     });
     if (ligne.description) {
-      doc.font('Helvetica').fontSize(8).fillColor('#6b7280').text(ligne.description, x.designation + 5, y + 7 + libelleHeight + 2, {
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(ligne.description, x.designation + 5, y + 7 + libelleHeight + 2, {
         width: cols.designation - 10,
         lineGap: 1,
       });
@@ -709,34 +743,7 @@ function drawInvoiceTotals(doc: PDFKit.PDFDocument, facture: FactureDocument, y:
 }
 
 function drawInvoiceFooter(doc: PDFKit.PDFDocument) {
-  const margin = 28;
-  const pageY = doc.page.height - 50;
-  const contactLine = [
-    COMPANY_INFO.name,
-    COMPANY_INFO.phone ? `Tel : ${COMPANY_INFO.phone}` : '',
-    COMPANY_INFO.email ? `Email : ${COMPANY_INFO.email}` : '',
-    COMPANY_INFO.website ? `Web : ${COMPANY_INFO.website}` : '',
-  ].filter(Boolean).join('  |  ');
-
-  const legalLine = [
-    COMPANY_INFO.rc ? `RC : ${COMPANY_INFO.rc}` : '',
-    COMPANY_INFO.nif ? `NIF : ${COMPANY_INFO.nif}` : '',
-    COMPANY_INFO.nis ? `NIS : ${COMPANY_INFO.nis}` : '',
-    COMPANY_INFO.capitalSocial ? `Capital social : ${COMPANY_INFO.capitalSocial}` : '',
-  ].filter(Boolean).join('  |  ');
-
-  doc.moveTo(margin, pageY - 14).lineTo(doc.page.width - margin, pageY - 14).lineWidth(0.7).strokeColor('#d1d5db').stroke();
-  doc.font('Helvetica').fontSize(7).fillColor('#374151').text(contactLine, margin, pageY - 8, {
-    width: doc.page.width - margin * 2 - 50,
-    align: 'center',
-  });
-  if (legalLine) {
-    doc.font('Helvetica').fontSize(6.5).fillColor('#6b7280').text(legalLine, margin, pageY + 4, {
-      width: doc.page.width - margin * 2 - 50,
-      align: 'center',
-    });
-  }
-  doc.font('Helvetica').fontSize(7).fillColor('#374151').text(`1/1`, doc.page.width - margin - 24, pageY - 8, { width: 24, align: 'right' });
+  drawLegalFooter(doc);
 }
 
 // ============ Fonctions publiques ============
@@ -817,15 +824,7 @@ function drawDevisParties(doc: PDFKit.PDFDocument, devis: DocumentBase, startY: 
     .fillColor('#111827')
     .text([COMPANY_INFO.address, [COMPANY_INFO.city, COMPANY_INFO.pays].filter(Boolean).join(', ')].filter(Boolean).join('\n'), margin + 8, y + 25, { width: leftW - 16, lineGap: 1 });
 
-  drawLabeledFields(doc, [
-    { label: 'RC', value: COMPANY_INFO.rc },
-    { label: 'NIF', value: COMPANY_INFO.nif },
-    { label: 'AI', value: COMPANY_INFO.ai },
-    { label: 'NIS', value: COMPANY_INFO.nis },
-    { label: 'NIN', value: (COMPANY_INFO as any).nin },
-    { label: buildCompteLabel(), value: COMPANY_INFO.compte },
-    { label: 'RIB', value: COMPANY_INFO.rib },
-  ], margin + 8, y + 53, leftW - 16);
+  drawLabeledFields(doc, emitterFields(), margin + 8, y + 53, leftW - 16);
 
   // Infos client
   const client = devis.client;
@@ -878,15 +877,7 @@ function drawFournisseurParties(doc: PDFKit.PDFDocument, fournisseur: Fournisseu
     .fillColor('#111827')
     .text([COMPANY_INFO.address, [COMPANY_INFO.city, COMPANY_INFO.pays].filter(Boolean).join(', ')].filter(Boolean).join('\n'), margin + 8, y + 25, { width: leftW - 16, lineGap: 1 });
 
-  drawLabeledFields(doc, [
-    { label: 'RC', value: COMPANY_INFO.rc },
-    { label: 'NIF', value: COMPANY_INFO.nif },
-    { label: 'AI', value: COMPANY_INFO.ai },
-    { label: 'NIS', value: COMPANY_INFO.nis },
-    { label: 'NIN', value: (COMPANY_INFO as any).nin },
-    { label: buildCompteLabel(), value: COMPANY_INFO.compte },
-    { label: 'RIB', value: COMPANY_INFO.rib },
-  ], margin + 8, y + 53, leftW - 16);
+  drawLabeledFields(doc, emitterFields(), margin + 8, y + 53, leftW - 16);
 
   // Infos fournisseur
   doc.font('Helvetica-Bold')
@@ -1033,8 +1024,8 @@ function drawDevisLinesTable(doc: PDFKit.PDFDocument, lignes: DocumentLigne[], s
     const libelleHeight = doc.heightOfString(ligne.libelle, { width: cols.designation - 10 });
     let descHeight = 0;
     if (ligne.description) {
-      doc.font('Helvetica').fontSize(8);
-      descHeight = doc.heightOfString(ligne.description, { width: cols.designation - 10 });
+      doc.font('Helvetica-Bold').fontSize(8);
+      descHeight = doc.heightOfString(ligne.description, { width: cols.designation - 10, lineGap: 1 });
     }
     const fichesH = (ligne.fichesTechniques?.length ?? 0) * 11;
     const rowHeight = Math.max(24, libelleHeight + descHeight + fichesH + 10);
@@ -1051,7 +1042,7 @@ function drawDevisLinesTable(doc: PDFKit.PDFDocument, lignes: DocumentLigne[], s
     });
     // Description en plus petit et gris (si présente)
     if (ligne.description) {
-      doc.font('Helvetica').fontSize(8).fillColor('#6b7280').text(ligne.description, x.designation + 5, y + 4 + libelleHeight + 2, {
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827').text(ligne.description, x.designation + 5, y + 4 + libelleHeight + 2, {
         width: cols.designation - 10,
         lineGap: 1,
       });
@@ -1128,21 +1119,7 @@ function drawDevisTotals(doc: PDFKit.PDFDocument, document: DocumentBase, y: num
 }
 
 function drawDevisFooter(doc: PDFKit.PDFDocument) {
-  const margin = 28;
-  const pageY = doc.page.height - 36;
-  const legalLine = [
-    COMPANY_INFO.name,
-    COMPANY_INFO.phone ? `Tél : ${COMPANY_INFO.phone}` : '',
-    COMPANY_INFO.email ? `Email : ${COMPANY_INFO.email}` : '',
-    COMPANY_INFO.website ? `Web : ${COMPANY_INFO.website}` : '',
-  ].filter(Boolean).join('  |  ');
-
-  doc.moveTo(margin, pageY - 14).lineTo(doc.page.width - margin, pageY - 14).lineWidth(0.7).strokeColor('#d1d5db').stroke();
-  doc.font('Helvetica').fontSize(7).fillColor('#374151').text(legalLine, margin, pageY - 8, {
-    width: doc.page.width - margin * 2 - 50,
-    align: 'center',
-  });
-  doc.text('1/1', doc.page.width - margin - 24, pageY - 8, { width: 24, align: 'right' });
+  drawLegalFooter(doc);
 }
 
 function renderStandardDocumentPDF(opts: {
@@ -1654,15 +1631,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       doc.font('Helvetica').fontSize(8).fillColor('#111827')
         .text([COMPANY_INFO.address, [COMPANY_INFO.city, COMPANY_INFO.pays].filter(Boolean).join(', ')].filter(Boolean).join('\n'), margin + 8, y + 25, { width: leftW - 16, lineGap: 1 });
 
-      drawLabeledFields(doc, [
-        { label: 'RC', value: COMPANY_INFO.rc },
-        { label: 'NIF', value: COMPANY_INFO.nif },
-        { label: 'AI', value: COMPANY_INFO.ai },
-        { label: 'NIS', value: COMPANY_INFO.nis },
-        { label: 'NIN', value: (COMPANY_INFO as any).nin },
-        { label: buildCompteLabel(), value: COMPANY_INFO.compte },
-        { label: 'RIB', value: COMPANY_INFO.rib },
-      ], margin + 8, y + 53, leftW - 16);
+      drawLabeledFields(doc, emitterFields(), margin + 8, y + 53, leftW - 16);
 
       const client = bl.client;
       doc.font('Helvetica-Bold').fontSize(11).fillColor('#111827')
@@ -1737,7 +1706,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
         const libelleH = doc.heightOfString(ligne.libelle, { width: cols.designation - 10, lineGap: 1 });
         let descH = 0;
         if (ligne.description) {
-          doc.font('Helvetica').fontSize(8);
+          doc.font('Helvetica-Bold').fontSize(8);
           descH = doc.heightOfString(ligne.description, { width: cols.designation - 10, lineGap: 1 });
         }
         const rowH = Math.max(28, libelleH + descH + 16);
@@ -1751,7 +1720,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
         doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827')
           .text(ligne.libelle, xCols.designation + 5, tableY + 7, { width: cols.designation - 10 });
         if (ligne.description) {
-          doc.font('Helvetica').fontSize(8).fillColor('#6b7280')
+          doc.font('Helvetica-Bold').fontSize(8).fillColor('#111827')
             .text(ligne.description, xCols.designation + 5, tableY + 7 + libelleH + 2, { width: cols.designation - 10 });
         }
 
@@ -1800,7 +1769,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       const signH = 70;
       const signGap = 20;
       const signW = (tableW - signGap) / 2;
-      const maxSignY = doc.page.height - signH - 50;
+      const maxSignY = doc.page.height - signH - 66; // laisse la place au pied de page légal
 
       if (tableY + signH > maxSignY) {
         doc.addPage();
@@ -1827,17 +1796,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       doc.text('Date : _______________', signRX + 8, signY + signH - 18, { width: signW - 16 });
 
       // ── Pied de page ─────────────────────────────────────────────────────────
-      const pageY = doc.page.height - 36;
-      const legalLine = [
-        COMPANY_INFO.name,
-        COMPANY_INFO.phone ? `Tél : ${COMPANY_INFO.phone}` : '',
-        COMPANY_INFO.email ? `Email : ${COMPANY_INFO.email}` : '',
-      ].filter(Boolean).join('  |  ');
-
-      doc.moveTo(margin, pageY - 14).lineTo(pageW - margin, pageY - 14).lineWidth(0.7).strokeColor('#d1d5db').stroke();
-      doc.font('Helvetica').fontSize(7).fillColor('#374151')
-        .text(legalLine, margin, pageY - 8, { width: pageW - margin * 2 - 50, align: 'center' });
-      doc.text('1/1', pageW - margin - 24, pageY - 8, { width: 24, align: 'right' });
+      drawLegalFooter(doc);
 
       doc.end();
     } catch (error) {

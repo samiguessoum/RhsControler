@@ -373,12 +373,12 @@ export const fieldReportService = {
 
     const fkRows:    RawFK[]   = [];
     const boiteRows: RawCtrl[] = [];
-    const piegeRows: RawCtrl[] = [];
-    const goliathRows: (RawCtrl & { nom: string })[] = [];
+    // Pièges regroupés par type de dispositif : pièges mécaniques et colles ont chacun leurs feuilles
+    const piegeRowsByType = new Map<string, RawCtrl[]>();
 
     for (const fi of interventions) {
       const dateStr = formatDate(fi.dateIntervention);
-      const visite  = 'Visite de contrôle';
+      const visite  = fi.type === 'OPERATION' ? 'Opération de traitement' : 'Visite de contrôle';
 
       for (const ctrl of fi.controls) {
         const zone      = ctrl.device.zone?.nom ?? '—';
@@ -398,12 +398,14 @@ export const fieldReportService = {
           }
           fkRows.push({ visite, date: dateStr, zone, num, counts, obs, inclus });
         } else if (mode === 'GOLIATH') {
-          const etat = ctrl.statusCode === 'OK' ? 'OK' : ctrl.statusCode === 'PAS_OK' ? 'Pas OK' : (ctrl.statusCode ?? '');
-          goliathRows.push({ visite, date: dateStr, zone, typeLabel, num, nom: ctrl.device.nom ?? '', etat, obs, inclus });
+          // Goliath : renseigné par l'applicateur sur la fiche terrain, mais absent du rapport de tendance
+          continue;
         } else if (mode === 'APPATAGE') {
           boiteRows.push({ visite, date: dateStr, zone, typeLabel, num, etat: ctrl.statusCode ?? '', obs, inclus });
         } else {
-          piegeRows.push({ visite, date: dateStr, zone, typeLabel, num, etat: ctrl.statusCode ?? '', obs, inclus });
+          const list = piegeRowsByType.get(type) ?? [];
+          list.push({ visite, date: dateStr, zone, typeLabel, num, etat: ctrl.statusCode ?? '', obs, inclus });
+          piegeRowsByType.set(type, list);
         }
       }
     }
@@ -434,10 +436,7 @@ export const fieldReportService = {
     shLeg.addRow([]);
     addTitle(shLeg, 'TYPES DE DISPOSITIFS', 3);
     styleHeader(shLeg.addRow(['Code', 'Libellé', 'Description']));
-    const legendeTypes = goliathRows.length > 0
-      ? [...LEGENDE_TYPES, { code: 'GG', label: 'Goliath Gel', description: 'Point de gel Goliath — OK / Pas OK (feuille Goliath)' }]
-      : LEGENDE_TYPES;
-    for (const e of legendeTypes) {
+    for (const e of LEGENDE_TYPES) {
       const r = shLeg.addRow([e.code, e.label, e.description]);
       r.getCell(1).font = { bold: true, color: { argb: 'FF1F3864' } };
       r.fill = LEG_FILL; r.eachCell((c) => { c.border = ALL_BORDERS; });
@@ -489,106 +488,91 @@ export const fieldReportService = {
     );
     await embedChart(workbook, shGFK, fkChart, shGFK.rowCount + 1);
 
-    // ── 4. PIÈGES — données brutes ────────────────────────────────────────────
-    const shPieges = workbook.addWorksheet('Pièges');
-    shPieges.properties.tabColor = { argb: 'FFED7D31' };
-    addTitle(shPieges, 'Contrôle des pièges', 7);
-    styleHeader(shPieges.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', 'État', 'Observation']));
-    for (const r of piegeRows) {
-      const row = shPieges.addRow([r.visite, r.date, r.zone, r.typeLabel, r.num, r.etat, r.obs]);
-      row.eachCell((c) => { c.border = ALL_BORDERS; c.alignment = { vertical: 'middle' }; });
-    }
-    if (piegeRows.length === 0) shPieges.addRow(['— Aucun piège sur cette période —']);
-    autosize(shPieges);
+    // ── Feuilles « état » (données brutes + synthèse/graphique par zone) ─────
+    const addEtatSheets = async (opts: {
+      rows: RawCtrl[]; rawName: string; graphName: string; tabColor: string;
+      rawTitle: string; graphTitle: string; chartTitle: string; emptyLabel: string;
+    }) => {
+      const { rows, tabColor } = opts;
 
-    // ── 5. PIÈGES — synthèse + graphique ─────────────────────────────────────
-    const piegeEtats = [...new Set(piegeRows.filter((r) => r.inclus).map((r) => r.etat).filter(Boolean))].sort();
-    const shGPieges  = workbook.addWorksheet('Graph dynamique pièges');
-    shGPieges.properties.tabColor = { argb: 'FFED7D31' };
-    addTitle(shGPieges, 'Synthèse par zone — Pièges', piegeEtats.length + 2);
-
-    const piegePivot   = pivotCount(piegeRows.filter((r) => r.inclus && r.etat).map((r) => ({ zone: r.zone, key: r.etat })));
-    const piegeZones   = [...piegePivot.keys()].sort();
-    const pColTotals: Record<string, number> = {};
-    let pGrandTotal    = 0;
-
-    styleHeader(shGPieges.addRow(['Zone', ...piegeEtats, 'Total']));
-    for (const zone of piegeZones) {
-      const zm   = piegePivot.get(zone)!;
-      const vals = piegeEtats.map((e) => zm.get(e) ?? 0);
-      const tot  = vals.reduce((a, b) => a + b, 0);
-      const row  = shGPieges.addRow([zone, ...vals, tot]);
-      row.eachCell((c) => { c.border = ALL_BORDERS; });
-      piegeEtats.forEach((e, i) => { pColTotals[e] = (pColTotals[e] ?? 0) + vals[i]; });
-      pGrandTotal += tot;
-    }
-    if (piegeZones.length === 0) shGPieges.addRow(['— Aucune donnée pièges —']);
-    styleTotal(shGPieges.addRow(['TOTAL', ...piegeEtats.map((e) => pColTotals[e] ?? 0), pGrandTotal]));
-    autosize(shGPieges);
-
-    const piegeChart = await renderBarChart(
-      piegeZones,
-      piegeEtats.map((e) => ({ label: e, data: piegeZones.map((z) => piegePivot.get(z)?.get(e) ?? 0) })),
-      'Pièges — états par zone',
-    );
-    await embedChart(workbook, shGPieges, piegeChart, shGPieges.rowCount + 1);
-
-    // ── 6. BOITES — données brutes ────────────────────────────────────────────
-    const shBoites = workbook.addWorksheet('Boites');
-    shBoites.properties.tabColor = { argb: 'FF70AD47' };
-    addTitle(shBoites, 'Contrôle des boîtes appât', 7);
-    styleHeader(shBoites.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', 'État', 'Observation']));
-    for (const r of boiteRows) {
-      const row = shBoites.addRow([r.visite, r.date, r.zone, r.typeLabel, r.num, r.etat, r.obs]);
-      row.eachCell((c) => { c.border = ALL_BORDERS; c.alignment = { vertical: 'middle' }; });
-    }
-    if (boiteRows.length === 0) shBoites.addRow(['— Aucune boîte sur cette période —']);
-    autosize(shBoites);
-
-    // ── 7. BOITES — synthèse + graphique ─────────────────────────────────────
-    const boiteEtats = [...new Set(boiteRows.filter((r) => r.inclus).map((r) => r.etat).filter(Boolean))].sort();
-    const shGBoite   = workbook.addWorksheet('Graph dynamique boite');
-    shGBoite.properties.tabColor = { argb: 'FF70AD47' };
-    addTitle(shGBoite, 'Synthèse par zone — Boîtes appât', boiteEtats.length + 2);
-
-    const boitePivot   = pivotCount(boiteRows.filter((r) => r.inclus && r.etat).map((r) => ({ zone: r.zone, key: r.etat })));
-    const boiteZones   = [...boitePivot.keys()].sort();
-    const bColTotals: Record<string, number> = {};
-    let bGrandTotal    = 0;
-
-    styleHeader(shGBoite.addRow(['Zone', ...boiteEtats, 'Total']));
-    for (const zone of boiteZones) {
-      const zm   = boitePivot.get(zone)!;
-      const vals = boiteEtats.map((e) => zm.get(e) ?? 0);
-      const tot  = vals.reduce((a, b) => a + b, 0);
-      const row  = shGBoite.addRow([zone, ...vals, tot]);
-      row.eachCell((c) => { c.border = ALL_BORDERS; });
-      boiteEtats.forEach((e, i) => { bColTotals[e] = (bColTotals[e] ?? 0) + vals[i]; });
-      bGrandTotal += tot;
-    }
-    if (boiteZones.length === 0) shGBoite.addRow(['— Aucune donnée boîtes —']);
-    styleTotal(shGBoite.addRow(['TOTAL', ...boiteEtats.map((e) => bColTotals[e] ?? 0), bGrandTotal]));
-    autosize(shGBoite);
-
-    const boiteChart = await renderBarChart(
-      boiteZones,
-      boiteEtats.map((e) => ({ label: e, data: boiteZones.map((z) => boitePivot.get(z)?.get(e) ?? 0) })),
-      'Boîtes appât — états par zone',
-    );
-    await embedChart(workbook, shGBoite, boiteChart, shGBoite.rowCount + 1);
-
-    // ── 8. GOLIATH — données brutes (uniquement si le site a des points Goliath) ──
-    if (goliathRows.length > 0) {
-      const shGoliath = workbook.addWorksheet('Goliath');
-      shGoliath.properties.tabColor = { argb: 'FFC00000' };
-      addTitle(shGoliath, 'Contrôle Goliath Gel', 8);
-      styleHeader(shGoliath.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', 'Emplacement', 'État', 'Observation']));
-      for (const r of goliathRows) {
-        const row = shGoliath.addRow([r.visite, r.date, r.zone, r.typeLabel, r.num, r.nom, r.etat, r.obs]);
+      const shRaw = workbook.addWorksheet(opts.rawName);
+      shRaw.properties.tabColor = { argb: tabColor };
+      addTitle(shRaw, opts.rawTitle, 7);
+      styleHeader(shRaw.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', 'État', 'Observation']));
+      for (const r of rows) {
+        const row = shRaw.addRow([r.visite, r.date, r.zone, r.typeLabel, r.num, r.etat, r.obs]);
         row.eachCell((c) => { c.border = ALL_BORDERS; c.alignment = { vertical: 'middle' }; });
       }
-      autosize(shGoliath);
+      if (rows.length === 0) shRaw.addRow([`— ${opts.emptyLabel} sur cette période —`]);
+      autosize(shRaw);
+
+      const etats  = [...new Set(rows.filter((r) => r.inclus).map((r) => r.etat).filter(Boolean))].sort();
+      const shG    = workbook.addWorksheet(opts.graphName);
+      shG.properties.tabColor = { argb: tabColor };
+      addTitle(shG, opts.graphTitle, etats.length + 2);
+
+      const pivot  = pivotCount(rows.filter((r) => r.inclus && r.etat).map((r) => ({ zone: r.zone, key: r.etat })));
+      const zones  = [...pivot.keys()].sort();
+      const colTotals: Record<string, number> = {};
+      let grandTotal = 0;
+
+      styleHeader(shG.addRow(['Zone', ...etats, 'Total']));
+      for (const zone of zones) {
+        const zm   = pivot.get(zone)!;
+        const vals = etats.map((e) => zm.get(e) ?? 0);
+        const tot  = vals.reduce((a, b) => a + b, 0);
+        const row  = shG.addRow([zone, ...vals, tot]);
+        row.eachCell((c) => { c.border = ALL_BORDERS; });
+        etats.forEach((e, i) => { colTotals[e] = (colTotals[e] ?? 0) + vals[i]; });
+        grandTotal += tot;
+      }
+      if (zones.length === 0) shG.addRow(['— Aucune donnée —']);
+      styleTotal(shG.addRow(['TOTAL', ...etats.map((e) => colTotals[e] ?? 0), grandTotal]));
+      autosize(shG);
+
+      const chart = await renderBarChart(
+        zones,
+        etats.map((e) => ({ label: e, data: zones.map((z) => pivot.get(z)?.get(e) ?? 0) })),
+        opts.chartTitle,
+      );
+      await embedChart(workbook, shG, chart, shG.rowCount + 1);
+    };
+
+    // ── 4. PIÈGES — une paire de feuilles par type (pièges mécaniques, colles…) ──
+    const PIEGE_SHEETS: Record<string, { nom: string; titre: string; tab: string }> = {
+      MECHANICAL_TRAP: { nom: 'Pièges',  titre: 'pièges mécaniques', tab: 'FFED7D31' },
+      GLUE_TRAP:       { nom: 'Colles',  titre: 'plaques de colle',  tab: 'FFFFC000' },
+    };
+    const piegeTypes = [...piegeRowsByType.keys()].sort((a, b) =>
+      (typeConfig.get(a)?.ordre ?? 0) - (typeConfig.get(b)?.ordre ?? 0) || a.localeCompare(b));
+    if (piegeTypes.length === 0) piegeTypes.push('MECHANICAL_TRAP');
+    for (const type of piegeTypes) {
+      const meta  = PIEGE_SHEETS[type];
+      const label = meta?.nom ?? typeConfig.get(type)?.label ?? type;
+      const titre = meta?.titre ?? label.toLowerCase();
+      await addEtatSheets({
+        rows: piegeRowsByType.get(type) ?? [],
+        rawName: label.slice(0, 31),
+        graphName: `Graph dynamique ${label.toLowerCase()}`.slice(0, 31),
+        tabColor: meta?.tab ?? 'FFED7D31',
+        rawTitle: `Contrôle des ${titre}`,
+        graphTitle: `Synthèse par zone — ${label}`,
+        chartTitle: `${label} — états par zone`,
+        emptyLabel: `Aucun(e) ${titre}`,
+      });
     }
+
+    // ── 5. BOITES ─────────────────────────────────────────────────────────────
+    await addEtatSheets({
+      rows: boiteRows,
+      rawName: 'Boites',
+      graphName: 'Graph dynamique boite',
+      tabColor: 'FF70AD47',
+      rawTitle: 'Contrôle des boîtes appât',
+      graphTitle: 'Synthèse par zone — Boîtes appât',
+      chartTitle: 'Boîtes appât — états par zone',
+      emptyLabel: 'Aucune boîte',
+    });
 
     // ── Sauvegarde ────────────────────────────────────────────────────────────
     const uploadDir    = path.join(process.cwd(), 'uploads', 'field-reports', siteId);
