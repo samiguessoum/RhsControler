@@ -182,6 +182,7 @@ export const clientController = {
           siegeAI: data.siegeAI,
           siegeNIS: data.siegeNIS,
           siegeNIN: data.siegeNIN,
+          siegeBP: data.siegeBP,
           siegeTIN: data.siegeTIN,
           siegeContacts: {
             create: data.siegeContacts || [],
@@ -255,6 +256,7 @@ export const clientController = {
           siegeAI: data.siegeAI ?? existing.siegeAI,
           siegeNIS: data.siegeNIS ?? existing.siegeNIS,
           siegeNIN: data.siegeNIN ?? existing.siegeNIN,
+          siegeBP: data.siegeBP ?? existing.siegeBP,
           siegeTIN: data.siegeTIN ?? existing.siegeTIN,
           actif: data.actif ?? existing.actif,
           ...(data.siegeContacts

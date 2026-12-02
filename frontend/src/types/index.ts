@@ -64,6 +64,7 @@ export interface Client {
   siegeAI?: string;
   siegeNIS?: string;
   siegeNIN?: string;
+  siegeBP?: string;
   siegeTIN?: string;
   siegeContacts?: SiegeContact[];
   sites?: Site[];
@@ -426,6 +427,7 @@ export interface CreateClientInput {
   siegeAI?: string;
   siegeNIS?: string;
   siegeNIN?: string;
+  siegeBP?: string;
   siegeTIN?: string;
   siegeContacts: SiegeContactInput[];
   sites: SiteInput[];
@@ -870,6 +872,7 @@ export interface Tiers {
   siegeAI?: string;
   siegeNIS?: string;
   siegeNIN?: string;
+  siegeBP?: string;
   siegeTIN?: string;
   tvaIntracom?: string;
   capital?: number;
@@ -944,6 +947,7 @@ export interface CreateTiersInput {
   siegeAI?: string;
   siegeNIS?: string;
   siegeNIN?: string;
+  siegeBP?: string;
   siegeTIN?: string;
   tvaIntracom?: string;
   capital?: number;
@@ -1608,6 +1612,9 @@ export interface Facture {
   notes?: string;
   conditions?: string;
   mentionSpeciale?: string;
+  factureOrigineId?: string | null;
+  factureOrigine?: { id: string; ref: string } | null;
+  avoirs?: { id: string; ref: string; statut: FactureStatut }[];
   lignes?: CommerceLigne[];
   paiements?: Paiement[];
   relances?: FactureRelance[];
@@ -1674,6 +1681,7 @@ export type CreateFactureInput = Omit<CreateDevisInput, 'statut' | 'dateDevis' |
   statut?: FactureStatut;
   type?: FactureType;
   mentionSpeciale?: string;
+  factureOrigineId?: string;
 };
 
 export interface FactureRelance {
@@ -2029,6 +2037,7 @@ export interface CompanySettings {
   ai?: string;
   nis?: string;
   nin?: string;
+  bp?: string;
   capitalSocial?: string;
   compteBancaire?: string;
   rib?: string;
@@ -2109,6 +2118,7 @@ export interface UpdateCompanySettingsInput {
   ai?: string;
   nis?: string;
   nin?: string;
+  bp?: string;
   capitalSocial?: string;
   compteBancaire?: string;
   rib?: string;

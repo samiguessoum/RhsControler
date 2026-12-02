@@ -94,6 +94,7 @@ export const createClientSchema = z.object({
   siegeAI: z.string().optional(),
   siegeNIS: z.string().optional(),
   siegeNIN: z.string().optional(),
+  siegeBP: z.string().optional(),
   siegeTIN: z.string().optional(),
   siegeContacts: z.array(z.object({
     nom: z.string().optional(),
@@ -602,6 +603,7 @@ export const createTiersSchema = z.object({
   siegeAI: z.string().optional(),
   siegeNIS: z.string().optional(),
   siegeNIN: z.string().optional(),
+  siegeBP: z.string().optional(),
   siegeTIN: z.string().optional(),
   tvaIntracom: z.string().optional(),
   capital: z.number().optional(),
@@ -1032,6 +1034,7 @@ export const createFactureSchema = z.object({
   notes: z.string().optional(),
   conditions: z.string().optional(),
   mentionSpeciale: z.string().optional().nullable(),
+  factureOrigineId: z.string().uuid().optional().nullable(), // Avoir : facture d'origine
   lignes: z.array(commerceLigneSchema).min(1, 'Au moins une ligne requise'),
 });
 

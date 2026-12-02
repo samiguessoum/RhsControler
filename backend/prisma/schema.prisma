@@ -291,6 +291,7 @@ model Client {
   siegeAI        String? // Article d'imposition
   siegeNIS       String? // Numéro d'identification statistique
   siegeNIN       String? // NIN du gérant
+  siegeBP        String? // BP (numéro d'identification affiché sur les documents)
   siegeTIN       String? // Tax Identification Number (international)
   tvaIntracom    String? // TVA intracommunautaire
   capital        Float? // Capital social
@@ -1340,6 +1341,11 @@ model Facture {
   paiements Paiement[]
   relances  FactureRelance[]
 
+  // Avoir : facture d'origine (affichée « Avoir sur facture … » sous le numéro)
+  factureOrigineId String?
+  factureOrigine   Facture?  @relation("AvoirsFacture", fields: [factureOrigineId], references: [id], onDelete: SetNull)
+  avoirs           Facture[] @relation("AvoirsFacture")
+
   // Relations pour les acomptes
   factureFinaleId String? // Pour les acomptes: lien vers la facture finale
   factureFinale   Facture?  @relation("AcomptesFacture", fields: [factureFinaleId], references: [id])
@@ -1353,6 +1359,7 @@ model Facture {
   @@index([ref])
   @@index([dateFacture])
   @@index([factureFinaleId])
+  @@index([factureOrigineId])
 }
 
 model FactureRelance {
@@ -1841,6 +1848,7 @@ model CompanySettings {
   ai             String? // Article d'imposition
   nis            String? // Numéro d'identification statistique
   nin            String? // NIN du gérant
+  bp             String? // BP (numéro d'identification affiché sur les documents)
   capitalSocial  String? // Capital social (ex: "1 000 000 DZD")
   compteBancaire String? // Numéro de compte
   rib            String? // RIB complet

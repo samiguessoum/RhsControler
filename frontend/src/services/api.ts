@@ -1257,8 +1257,11 @@ export const commerceApi = {
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     window.URL.revokeObjectURL(url);
   },
-  downloadFacturePdf: async (id: string): Promise<void> => {
-    const response = await api.get(`/commerce/factures/${id}/pdf`, { responseType: 'blob' });
+  downloadFacturePdf: async (id: string, options?: { duplicata?: boolean }): Promise<void> => {
+    const response = await api.get(`/commerce/factures/${id}/pdf`, {
+      responseType: 'blob',
+      params: options?.duplicata ? { duplicata: 1 } : undefined,
+    });
     const blob = new Blob([response.data], { type: 'application/pdf' });
     const url = window.URL.createObjectURL(blob);
     const cd = response.headers['content-disposition'] || '';

@@ -35,6 +35,7 @@ interface DocumentBase {
     siegeAI?: string | null;
     siegeNIS?: string | null;
     siegeNIN?: string | null;
+    siegeBP?: string | null;
   };
   totalHT: number;
   totalTVA: number;
@@ -82,6 +83,10 @@ interface FactureDocument extends DocumentBase {
   /** Lignes d'en-tête sous le site : convention, bon de commande, mention libre (vides = omises) */
   enTete?: { convention: string | null; bonCommande: string | null; mention: string | null };
   dateOperation?: Date | null;
+  /** Avoir : facture d'origine, affichée sous le numéro */
+  factureOrigine?: { ref: string } | null;
+  /** Copie « DUPLICATA » (mention sous le titre) */
+  duplicata?: boolean;
   site?: {
     nom: string;
     ville?: string | null;
@@ -166,6 +171,7 @@ const COMPANY_INFO_DEFAULT = {
   rc: process.env.PDF_COMPANY_RC || '',
   ai: process.env.PDF_COMPANY_AI || '',
   nin: process.env.PDF_COMPANY_NIN || '',
+  bp: process.env.PDF_COMPANY_BP || '',
   rib: process.env.PDF_COMPANY_RIB || '',
   compte: process.env.PDF_COMPANY_COMPTE || '',
   banque: process.env.PDF_COMPANY_BANQUE || '',
@@ -194,6 +200,7 @@ export async function getCompanySettings() {
         rc: settings.rc || COMPANY_INFO_DEFAULT.rc,
         ai: settings.ai || COMPANY_INFO_DEFAULT.ai,
         nin: settings.nin || COMPANY_INFO_DEFAULT.nin,
+        bp: settings.bp || COMPANY_INFO_DEFAULT.bp,
         rib: settings.rib || COMPANY_INFO_DEFAULT.rib,
         compte: settings.compteBancaire || COMPANY_INFO_DEFAULT.compte,
         logoPath: settings.logoPath || COMPANY_INFO_DEFAULT.logoPath,
@@ -458,6 +465,15 @@ function amountToWordsDZD(amount: number): string {
   return `${intText} dinars`;
 }
 
+// Mention historique « Avoir sur facture <ref> » saisie dans les notes (avant le lien factureOrigine)
+const AVOIR_NOTE_RE = /^Avoir sur facture ([^\n]+)\n?/;
+
+function avoirFactureOrigineRef(facture: FactureDocument): string | null {
+  if (facture.factureOrigine?.ref) return facture.factureOrigine.ref;
+  const m = (facture.notes ?? '').match(AVOIR_NOTE_RE);
+  return m ? m[1].trim() : null;
+}
+
 function drawInvoiceHeader(doc: PDFKit.PDFDocument, facture: FactureDocument, title: string): number {
   const pageWidth = doc.page.width;
   const margin = 28;
@@ -475,12 +491,29 @@ function drawInvoiceHeader(doc: PDFKit.PDFDocument, facture: FactureDocument, ti
     .fillColor('#0b1b55')
     .text(`${title}`, rightBoxX, 28, { width: 190, align: 'right' });
 
+  let refY = 50;
+  if (facture.duplicata) {
+    doc.font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor('#b91c1c')
+      .text('DUPLICATA', rightBoxX, 50, { width: 190, align: 'right' });
+    refY += 15;
+  }
+
   doc.font('Helvetica-Bold')
     .fontSize(14)
     .fillColor('#0b1b55')
-    .text(facture.ref, rightBoxX, 50, { width: 190, align: 'right' });
+    .text(facture.ref, rightBoxX, refY, { width: 190, align: 'right' });
 
-  let dateY = 70;
+  let dateY = refY + 20;
+  const origineRef = facture.type === 'AVOIR' ? avoirFactureOrigineRef(facture) : null;
+  if (origineRef) {
+    doc.font('Helvetica-Bold')
+      .fontSize(10)
+      .fillColor('#0b1b55')
+      .text(`Sur facture : ${origineRef}`, rightBoxX, dateY - 3, { width: 190, align: 'right' });
+    dateY += 13;
+  }
   if (facture.typeDocument) {
     const typeLabel = facture.typeDocument === 'SERVICE' ? 'Prestation de service' : 'Vente de produits';
     doc.font('Helvetica-Bold')
@@ -541,6 +574,7 @@ function emitterFields(): Array<{ label: string; value?: string | null }> {
     { label: 'AI', value: COMPANY_INFO.ai },
     { label: 'NIS', value: COMPANY_INFO.nis },
     { label: 'NIN', value: COMPANY_INFO.nin },
+    { label: 'BP', value: COMPANY_INFO.bp },
     { label: 'Capital social', value: COMPANY_INFO.capitalSocial },
     { label: 'Tél', value: COMPANY_INFO.phone },
     { label: buildCompteLabel(), value: COMPANY_INFO.compte },
@@ -581,7 +615,7 @@ function drawInvoiceParties(doc: PDFKit.PDFDocument, facture: FactureDocument, s
   const leftW = 230;
   const rightW = doc.page.width - margin * 2 - leftW - 20;
   const rightX = margin + leftW + 20;
-  const boxH = 165;
+  const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
 
   doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
   doc.rect(rightX, y, rightW, boxH).lineWidth(1).strokeColor('#6b7280').stroke();
@@ -618,6 +652,7 @@ function drawInvoiceParties(doc: PDFKit.PDFDocument, facture: FactureDocument, s
     { label: 'AI', value: client.siegeAI },
     { label: 'NIS', value: client.siegeNIS },
     { label: 'NIN', value: client.siegeNIN },
+    { label: 'BP', value: client.siegeBP },
   ], rightX + 8, y + 55, rightW - 16, 9, 13);
 
   return y + boxH + 16;
@@ -802,7 +837,7 @@ function drawDevisParties(doc: PDFKit.PDFDocument, devis: DocumentBase, startY: 
   const leftW = 230;
   const rightW = doc.page.width - margin * 2 - leftW - 20;
   const rightX = margin + leftW + 20;
-  const boxH = 165;
+  const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
 
   // Box Émetteur (fond gris)
   doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
@@ -844,6 +879,7 @@ function drawDevisParties(doc: PDFKit.PDFDocument, devis: DocumentBase, startY: 
     { label: 'AI', value: client.siegeAI },
     { label: 'NIS', value: client.siegeNIS },
     { label: 'NIN', value: client.siegeNIN },
+    { label: 'BP', value: client.siegeBP },
   ], rightX + 8, y + 55, rightW - 16, 9, 13);
 
   return y + boxH + 16;
@@ -855,7 +891,7 @@ function drawFournisseurParties(doc: PDFKit.PDFDocument, fournisseur: Fournisseu
   const leftW = 230;
   const rightW = doc.page.width - margin * 2 - leftW - 20;
   const rightX = margin + leftW + 20;
-  const boxH = 165;
+  const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
 
   // Box Émetteur (fond gris)
   doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
@@ -1151,18 +1187,12 @@ function renderStandardDocumentPDF(opts: {
       // Info sur le site si disponible
       let tableStartY = afterPartiesY;
       if (document.site) {
+        // Site seul (sans adresse), comme sur la facture
         doc.font('Helvetica-Bold')
           .fontSize(10)
           .fillColor('#111827')
-          .text(`Site d'intervention : ${document.site.nom}${document.site.ville ? ` - ${document.site.ville}` : ''}`, 28, afterPartiesY);
-        if (document.site.adresse) {
-          doc.font('Helvetica')
-            .fontSize(9)
-            .text(document.site.adresse, 28, afterPartiesY + 14);
-          tableStartY = afterPartiesY + 32;
-        } else {
-          tableStartY = afterPartiesY + 20;
-        }
+          .text(`Site d'intervention : ${document.site.nom}${document.site.ville ? ` — ${document.site.ville}` : ''}`, 28, afterPartiesY);
+        tableStartY = afterPartiesY + 20;
       }
 
       // Mention du bon de commande client
@@ -1313,11 +1343,13 @@ export async function generateFacturePDF(facture: FactureDocument): Promise<Buff
         .fontSize(9)
         .text(`${amountWords} en toutes taxes comprises.`, 28, totalsEndY + 26, { width: 520 });
 
-      if (facture.notes) {
+      // Sur un avoir, la facture d'origine est déjà affichée sous le numéro : on ne la répète pas en note
+      const notes = facture.type === 'AVOIR' ? (facture.notes ?? '').replace(AVOIR_NOTE_RE, '').trim() : facture.notes;
+      if (notes) {
         doc.font('Helvetica')
           .fontSize(8)
           .fillColor('#374151')
-          .text(`Notes: ${facture.notes}`, 28, totalsEndY + 46, { width: 520 });
+          .text(`Notes: ${notes}`, 28, totalsEndY + 46, { width: 520 });
       }
 
       drawInvoiceFooter(doc);
@@ -1524,6 +1556,7 @@ interface BonLivraisonClientDoc {
   siegeAI?: string | null;
   siegeNIS?: string | null;
   siegeNIN?: string | null;
+  siegeBP?: string | null;
 }
 
 interface BonLivraisonLigneDoc {
@@ -1617,7 +1650,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       const leftW = 230;
       const rightW = tableW - leftW - 20;
       const rightX = margin + leftW + 20;
-      const boxH = 165;
+      const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
 
       doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
       doc.rect(rightX, y, rightW, boxH).lineWidth(1).strokeColor('#6b7280').stroke();
@@ -1645,6 +1678,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
         { label: 'AI', value: client.siegeAI },
         { label: 'NIS', value: client.siegeNIS },
         { label: 'NIN', value: client.siegeNIN },
+        { label: 'BP', value: client.siegeBP },
       ], rightX + 8, y + 55, rightW - 16, 9, 13);
 
       let afterPartiesY = y + boxH + 8;
@@ -1652,7 +1686,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       // ── Site / Adresse de livraison ──────────────────────────────────────────
       if (bl.site || bl.adresseLivraison) {
         const infoLigne = bl.site
-          ? `Site : ${bl.site.nom}${bl.site.ville ? ` — ${bl.site.ville}` : ''}${bl.site.adresse ? `, ${bl.site.adresse}` : ''}`
+          ? `Site : ${bl.site.nom}${bl.site.ville ? ` — ${bl.site.ville}` : ''}`
           : `Adresse de livraison : ${[bl.adresseLivraison?.adresse, bl.adresseLivraison?.codePostal, bl.adresseLivraison?.ville].filter(Boolean).join(', ')}`;
         doc.font('Helvetica').fontSize(9).fillColor('#374151')
           .text(infoLigne, margin, afterPartiesY, { width: tableW });

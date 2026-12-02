@@ -256,6 +256,7 @@ export function ClientsPage() {
             siegeAI: (formData.get('siegeAI') as string) || undefined,
             siegeNIS: (formData.get('siegeNIS') as string) || undefined,
             siegeNIN: (formData.get('siegeNIN') as string) || undefined,
+            siegeBP: (formData.get('siegeBP') as string) || undefined,
             siegeTIN: (formData.get('siegeTIN') as string) || undefined,
             siegeContacts: filteredContacts.length ? filteredContacts : [],
             sites: filteredSites,
@@ -384,7 +385,7 @@ export function ClientsPage() {
             />
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="space-y-2">
             <Label htmlFor="siegeAI">AI</Label>
             <Input
@@ -407,6 +408,14 @@ export function ClientsPage() {
               id="siegeNIN"
               name="siegeNIN"
               defaultValue={client?.siegeNIN}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="siegeBP">BP</Label>
+            <Input
+              id="siegeBP"
+              name="siegeBP"
+              defaultValue={client?.siegeBP}
             />
           </div>
           <div className="space-y-2">
@@ -785,6 +794,9 @@ export function ClientsPage() {
                     )}
                     {selectedClient.siegeNIN && (
                       <div><span className="text-muted-foreground">NIN:</span> {selectedClient.siegeNIN}</div>
+                    )}
+                    {selectedClient.siegeBP && (
+                      <div><span className="text-muted-foreground">BP:</span> {selectedClient.siegeBP}</div>
                     )}
                     {selectedClient.siegeTIN && (
                       <div><span className="text-muted-foreground">TIN:</span> {selectedClient.siegeTIN}</div>

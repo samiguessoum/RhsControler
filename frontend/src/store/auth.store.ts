@@ -56,6 +56,8 @@ const permissions: Record<string, Role[]> = {
 
   // Commerce
   manageCommerce: ['SUPER_ADMIN', 'DIRECTION', 'COORDINATEUR'],
+  // Modifier un devis / BC / BL / facture déjà validé
+  editValidatedCommerce: ['SUPER_ADMIN'],
 
   // Facturation
   manageFacturation:    ['SUPER_ADMIN', 'DIRECTION', 'COORDINATEUR'],

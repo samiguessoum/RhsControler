@@ -7,7 +7,7 @@ import { construireEnTeteFacture } from '../utils/bc.utils.js';
 const CLIENT_SELECT = {
   id: true, nomEntreprise: true, code: true,
   siegeAdresse: true, siegeVille: true, siegePays: true,
-  siegeRC: true, siegeNIF: true, siegeAI: true, siegeNIS: true, siegeNIN: true,
+  siegeRC: true, siegeNIF: true, siegeAI: true, siegeNIS: true, siegeNIN: true, siegeBP: true,
   siegeEmail: true, siegeTel: true,
 };
 
@@ -188,6 +188,7 @@ export const emailController = {
         include: {
           client: { select: CLIENT_SELECT },
           site: { select: { ...SITE_SELECT, id: true } },
+          factureOrigine: { select: { id: true, ref: true } },
           lignes: { orderBy: { ordre: 'asc' } },
           commande: { select: { refBonCommandeClient: true, dateCommande: true } },
           contrat: {
