@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { randomUUID } from 'crypto';
 import { prisma } from '../config/database.js';
 import logger from '../lib/logger.js';
 
@@ -89,7 +90,7 @@ class FacturationEventEmitter extends EventEmitter {
     userId?: string
   ): Notification {
     const notification: Notification = {
-      id: crypto.randomUUID(),
+      id: randomUUID(),
       type,
       title,
       message,

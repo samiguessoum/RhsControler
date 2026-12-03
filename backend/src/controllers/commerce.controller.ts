@@ -1,4 +1,5 @@
 import { Response, NextFunction } from 'express';
+import { randomUUID } from 'crypto';
 import { prisma } from '../config/database.js';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 import { createAuditLog } from './audit.controller.js';
@@ -64,7 +65,7 @@ async function generateReference(type: 'DEVIS' | 'COMMANDE' | 'BON_LIVRAISON' | 
   const counter = await prisma.compteurDocument.upsert({
     where: { type_annee: { type, annee } },
     update: { prochainNumero: { increment: 1 } },
-    create: { id: crypto.randomUUID(), type, annee, prochainNumero: 2, updatedAt: new Date() },
+    create: { id: randomUUID(), type, annee, prochainNumero: 2, updatedAt: new Date() },
     select: { prochainNumero: true },
   });
   // Appliquer le décalage au numéro
@@ -2006,7 +2007,7 @@ export const commerceController = {
       }
 
       const ref = await generateReference('BON_LIVRAISON', new Date());
-      const id = crypto.randomUUID();
+      const id = randomUUID();
 
       const bl = await prisma.bonLivraison.create({
         data: {
@@ -2034,7 +2035,7 @@ export const commerceController = {
               const totalHT = l.quantiteLivree * prixHT * (1 - remise / 100);
               const totalTVA = totalHT * (tva / 100);
               return {
-                id: crypto.randomUUID(),
+                id: randomUUID(),
                 commandeLigneId: l.commandeLigneId || null,
                 produitServiceId: l.produitServiceId || null,
                 libelle: l.libelle,
@@ -2111,7 +2112,7 @@ export const commerceController = {
                 const totalHT = l.quantiteLivree * prixHT * (1 - remise / 100);
                 const totalTVA = totalHT * (tva / 100);
                 return {
-                  id: crypto.randomUUID(),
+                  id: randomUUID(),
                   commandeLigneId: l.commandeLigneId || null,
                   produitServiceId: l.produitServiceId || null,
                   libelle: l.libelle,
@@ -2265,7 +2266,7 @@ export const commerceController = {
       }
 
       const ref = await generateReference('BON_LIVRAISON', new Date());
-      const id = crypto.randomUUID();
+      const id = randomUUID();
 
       const bl = await prisma.bonLivraison.create({
         data: {
@@ -2287,7 +2288,7 @@ export const commerceController = {
               const totalHT = qteRestante * l.prixUnitaireHT * (1 - (l.remisePct || 0) / 100);
               const totalTVA = totalHT * (l.tauxTVA / 100);
               return {
-                id: crypto.randomUUID(),
+                id: randomUUID(),
                 commandeLigneId: l.id,
                 produitServiceId: l.produitServiceId || null,
                 libelle: l.libelle,
