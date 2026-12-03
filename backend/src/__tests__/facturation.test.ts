@@ -23,7 +23,7 @@ vi.mock('../config/database.js', () => ({
       findMany: vi.fn(),
       update: vi.fn(),
     },
-    mouvementProduitService: {
+    mouvementStock: {
       create: vi.fn(),
     },
     $transaction: vi.fn((callback) => callback({
@@ -31,7 +31,7 @@ vi.mock('../config/database.js', () => ({
         findUnique: vi.fn(),
         update: vi.fn(),
       },
-      mouvementProduitService: {
+      mouvementStock: {
         create: vi.fn(),
       },
     })),
@@ -163,7 +163,7 @@ describe('Stock Service', () => {
     it('should return available true when stock is sufficient', async () => {
       const { prisma } = await import('../config/database.js');
       (prisma.produitService.findMany as any).mockResolvedValue([
-        { id: 'prod-1', nom: 'Produit 1', stockActuel: 100, gestionStock: true, type: 'PRODUIT' },
+        { id: 'prod-1', nom: 'Produit 1', quantite: 100, aStock: true, type: 'PRODUIT' },
       ]);
 
       const result = await stockService.checkStockAvailability([
@@ -177,7 +177,7 @@ describe('Stock Service', () => {
     it('should return available false when stock is insufficient', async () => {
       const { prisma } = await import('../config/database.js');
       (prisma.produitService.findMany as any).mockResolvedValue([
-        { id: 'prod-1', nom: 'Produit 1', stockActuel: 10, gestionStock: true, type: 'PRODUIT' },
+        { id: 'prod-1', nom: 'Produit 1', quantite: 10, aStock: true, type: 'PRODUIT' },
       ]);
 
       const result = await stockService.checkStockAvailability([
@@ -214,13 +214,13 @@ describe('Stock Service', () => {
             id: 'prod-1',
             nom: 'Produit Test',
             type: 'PRODUIT',
-            gestionStock: true,
-            stockActuel: 100,
+            aStock: true,
+            quantite: 100,
             stockMin: 10,
           }),
           update: vi.fn().mockResolvedValue({}),
         },
-        mouvementProduitService: {
+        mouvementStock: {
           create: vi.fn().mockResolvedValue({}),
         },
       };
@@ -237,7 +237,7 @@ describe('Stock Service', () => {
 
       expect(result.success).toBe(true);
       expect(result.nouveauStock).toBe(150);
-      expect(mockTx.mouvementProduitService.create).toHaveBeenCalled();
+      expect(mockTx.mouvementStock.create).toHaveBeenCalled();
       expect(mockTx.produitService.update).toHaveBeenCalled();
     });
 
@@ -248,13 +248,13 @@ describe('Stock Service', () => {
             id: 'prod-1',
             nom: 'Produit Test',
             type: 'PRODUIT',
-            gestionStock: true,
-            stockActuel: 10,
+            aStock: true,
+            quantite: 10,
             stockMin: 5,
           }),
           update: vi.fn(),
         },
-        mouvementProduitService: {
+        mouvementStock: {
           create: vi.fn(),
         },
       };
@@ -271,7 +271,7 @@ describe('Stock Service', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('Stock insuffisant');
-      expect(mockTx.mouvementProduitService.create).not.toHaveBeenCalled();
+      expect(mockTx.mouvementStock.create).not.toHaveBeenCalled();
     });
 
     it('should skip stock management for SERVICE type', async () => {
@@ -281,12 +281,12 @@ describe('Stock Service', () => {
             id: 'serv-1',
             nom: 'Service Test',
             type: 'SERVICE',
-            gestionStock: false,
-            stockActuel: 0,
+            aStock: false,
+            quantite: 0,
           }),
           update: vi.fn(),
         },
-        mouvementProduitService: {
+        mouvementStock: {
           create: vi.fn(),
         },
       };
@@ -302,7 +302,7 @@ describe('Stock Service', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(mockTx.mouvementProduitService.create).not.toHaveBeenCalled();
+      expect(mockTx.mouvementStock.create).not.toHaveBeenCalled();
     });
   });
 });
