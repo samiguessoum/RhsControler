@@ -19,3 +19,16 @@ rhs-controler.wendytechnology.fr {
 http://72.62.188.28 {
     redir https://rhs-controler.wendytechnology.fr{uri} permanent
 }
+
+# SIE Tender AI (/opt/sie-tender) — ajouté le 2026-12-06
+sie.wendytechnology.fr {
+    request_body {
+        max_size 600MB
+    }
+    reverse_proxy 172.17.0.1:8090 {
+        transport http {
+            read_timeout 15m
+            write_timeout 15m
+        }
+    }
+}
