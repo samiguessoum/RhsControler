@@ -1715,7 +1715,7 @@ export const commerceController = {
       // Récupérer le nouveau statut de la facture pour les événements
       const factureUpdated = await prisma.facture.findUnique({
         where: { id: data.factureId },
-        select: { statut: true, totalTTC: true, totalPaye: true },
+        select: { statut: true, totalTTC: true, totalPaye: true, totalAvoirs: true },
       });
       const nouveauStatut = factureUpdated?.statut ?? facture.statut;
 
