@@ -239,6 +239,28 @@ export async function calculerG50(year: number) {
   };
 }
 
+
+/** Paiement client réellement arrivé en banque sur la période (chèque encaissé, virement, espèces). */
+function encaisseEntre(debut: Date, fin: Date) {
+  return {
+    statut: 'ENCAISSE' as const,
+    OR: [
+      { dateEncaissement: { gte: debut, lte: fin } },
+      { dateEncaissement: null, datePaiement: { gte: debut, lte: fin } },
+    ],
+  };
+}
+
+/** Paiement sortant effectif sur la période (hors paiements annulés ou rejetés). */
+function decaisseEntre(debut: Date, fin: Date) {
+  return { datePaiement: { gte: debut, lte: fin }, statut: { notIn: ['ANNULE', 'REJETE'] as any } };
+}
+
+/** Paiement divers non annulé sur la période. */
+function diversEntre(debut: Date, fin: Date) {
+  return { datePaiement: { gte: debut, lte: fin }, statut: { not: 'ANNULE' } };
+}
+
 export const facturationStatsController = {
   // Statistiques globales de facturation
   async getGlobalStats(req: AuthRequest, res: Response, next: NextFunction) {
@@ -306,9 +328,7 @@ export const facturationStatsController = {
       // Paiements divers
       const paiementsDiversStats = await prisma.paiementDivers.groupBy({
         by: ['typeOperation'],
-        where: {
-          datePaiement: { gte: startDate, lte: endDate },
-        },
+        where: diversEntre(startDate, endDate),
         _sum: { montant: true },
         _count: true,
       });
@@ -575,35 +595,28 @@ export const facturationStatsController = {
       const endDate = new Date(year, 11, 31, 23, 59, 59);
 
       // Paiements reçus (factures clients)
+      // Seul l'argent réellement encaissé compte (un chèque reçu mais pas encore encaissé n'est pas en banque)
       const paiementsRecus = await prisma.paiement.aggregate({
-        where: {
-          datePaiement: { gte: startDate, lte: endDate },
-        },
+        where: encaisseEntre(startDate, endDate),
         _sum: { montant: true },
       });
 
       // Paiements effectués (factures fournisseurs)
       const paiementsFournisseurs = await prisma.paiementFournisseur.aggregate({
-        where: {
-          datePaiement: { gte: startDate, lte: endDate },
-        },
+        where: decaisseEntre(startDate, endDate),
         _sum: { montant: true },
       });
 
       // Paiements charges
       const paiementsCharges = await prisma.paiementCharge.aggregate({
-        where: {
-          datePaiement: { gte: startDate, lte: endDate },
-        },
+        where: decaisseEntre(startDate, endDate),
         _sum: { montant: true },
       });
 
       // Paiements divers
       const paiementsDivers = await prisma.paiementDivers.groupBy({
         by: ['typeOperation'],
-        where: {
-          datePaiement: { gte: startDate, lte: endDate },
-        },
+        where: diversEntre(startDate, endDate),
         _sum: { montant: true },
       });
 
@@ -618,20 +631,20 @@ export const facturationStatsController = {
 
         const [recus, fournis, charges, divers] = await Promise.all([
           prisma.paiement.aggregate({
-            where: { datePaiement: { gte: monthStart, lte: monthEnd } },
+            where: encaisseEntre(monthStart, monthEnd),
             _sum: { montant: true },
           }),
           prisma.paiementFournisseur.aggregate({
-            where: { datePaiement: { gte: monthStart, lte: monthEnd } },
+            where: decaisseEntre(monthStart, monthEnd),
             _sum: { montant: true },
           }),
           prisma.paiementCharge.aggregate({
-            where: { datePaiement: { gte: monthStart, lte: monthEnd } },
+            where: decaisseEntre(monthStart, monthEnd),
             _sum: { montant: true },
           }),
           prisma.paiementDivers.groupBy({
             by: ['typeOperation'],
-            where: { datePaiement: { gte: monthStart, lte: monthEnd } },
+            where: diversEntre(monthStart, monthEnd),
             _sum: { montant: true },
           }),
         ]);
@@ -759,7 +772,7 @@ export const facturationStatsController = {
               _sum: { totalHT: true, totalTTC: true },
             }),
             prisma.paiement.aggregate({
-              where: { datePaiement: { gte: start, lte: end } },
+              where: encaisseEntre(start, end),
               _sum: { montant: true },
             }),
           ]);
