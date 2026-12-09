@@ -1921,7 +1921,7 @@ function RelanceDialog({
     onSubmit({ canal, commentaire: commentaire || undefined, niveau });
   };
 
-  const resteAPayer = (facture?.totalTTC || 0) - (facture?.totalPaye || 0);
+  const resteAPayer = (facture?.totalTTC || 0) - (facture?.totalAvoirs || 0) - (facture?.totalPaye || 0);
   const isFullyPaid = resteAPayer <= 0;
 
   return (
@@ -2084,9 +2084,11 @@ function FactureDetailDialog({
   const isBrouillon = facture.statut === 'BROUILLON';
   const isAvoir = facture.type === 'AVOIR';
   const totalEnAttente = facture.totalEnAttente || 0;
-  const resteAPayer = (facture.totalTTC || 0) - (facture.totalPaye || 0) - totalEnAttente;
-  const pctPaye = facture.totalTTC > 0 ? ((facture.totalPaye || 0) / facture.totalTTC) * 100 : 0;
-  const pctEnAttente = facture.totalTTC > 0 ? (totalEnAttente / facture.totalTTC) * 100 : 0;
+  const resteAPayer = (facture.totalTTC || 0) - (facture.totalAvoirs || 0) - (facture.totalPaye || 0) - totalEnAttente;
+  // Progression calculée sur ce que le client doit réellement (avoirs déduits)
+  const montantDu = Math.max((facture.totalTTC || 0) - (facture.totalAvoirs || 0), 0);
+  const pctPaye = montantDu > 0 ? ((facture.totalPaye || 0) / montantDu) * 100 : (facture.totalTTC > 0 ? 100 : 0);
+  const pctEnAttente = montantDu > 0 ? (totalEnAttente / montantDu) * 100 : 0;
 
   // Échéance
   const dateEcheance = facture.dateEcheance ? new Date(facture.dateEcheance) : null;
@@ -2323,6 +2325,12 @@ function FactureDetailDialog({
                     <div>
                       <span className="text-muted-foreground">En attente bancaire</span>
                       <p className="font-bold text-lg text-amber-600">{formatMontant(totalEnAttente)}</p>
+                    </div>
+                  )}
+                  {(facture.totalAvoirs || 0) > 0 && (
+                    <div>
+                      <span className="text-muted-foreground">Avoirs déduits</span>
+                      <p className="font-bold text-lg text-purple-600">− {formatMontant(facture.totalAvoirs)}</p>
                     </div>
                   )}
                   <div>
@@ -4792,7 +4800,7 @@ export function CommercePage() {
                                     className="text-green-600 hover:text-green-700 hover:bg-green-50"
                                     onClick={() => {
                                       setPaiementFacture(f);
-                                      const remaining = Math.max(0, f.totalTTC - (f.totalPaye || 0) - (f.totalEnAttente || 0));
+                                      const remaining = Math.max(0, f.totalTTC - (f.totalAvoirs || 0) - (f.totalPaye || 0) - (f.totalEnAttente || 0));
                                       setPaiementForm({
                                         ...paiementForm,
                                         montant: remaining,
@@ -6112,7 +6120,7 @@ export function CommercePage() {
           if (viewingDocument?.type === 'facture') {
             const doc = viewingDocument.document;
             setPaiementFacture(doc);
-            const remaining = Math.max(0, doc.totalTTC - (doc.totalPaye || 0) - (doc.totalEnAttente || 0));
+            const remaining = Math.max(0, doc.totalTTC - (doc.totalAvoirs || 0) - (doc.totalPaye || 0) - (doc.totalEnAttente || 0));
             setPaiementForm({
               ...paiementForm,
               montant: remaining,
@@ -6343,7 +6351,7 @@ export function CommercePage() {
                 <div className="flex justify-between text-sm pt-2 border-t">
                   <span className="font-medium">Reste à payer</span>
                   <span className="font-bold text-primary">
-                    {formatMontant(Math.max(0, paiementFacture.totalTTC - (paiementFacture.totalPaye || 0) - (paiementFacture.totalEnAttente || 0)))}
+                    {formatMontant(Math.max(0, paiementFacture.totalTTC - (paiementFacture.totalAvoirs || 0) - (paiementFacture.totalPaye || 0) - (paiementFacture.totalEnAttente || 0)))}
                   </span>
                 </div>
               </div>
@@ -6356,7 +6364,7 @@ export function CommercePage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    max={Math.max(0, paiementFacture.totalTTC - (paiementFacture.totalPaye || 0) - (paiementFacture.totalEnAttente || 0))}
+                    max={Math.max(0, paiementFacture.totalTTC - (paiementFacture.totalAvoirs || 0) - (paiementFacture.totalPaye || 0) - (paiementFacture.totalEnAttente || 0))}
                     value={paiementForm.montant}
                     onChange={(e) => setPaiementForm({ ...paiementForm, montant: parseFloat(e.target.value) || 0 })}
                   />

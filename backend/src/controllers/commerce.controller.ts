@@ -213,11 +213,21 @@ async function updateFacturePaiementStatus(factureId: string, tx?: any) {
   const db = tx ?? prisma;
   const facture = await db.facture.findUnique({
     where: { id: factureId },
-    include: { paiements: { where: { statut: { not: 'ANNULE' } } } },
+    include: {
+      paiements: { where: { statut: { not: 'ANNULE' } } },
+      // Avoirs validés imputés à cette facture : ils réduisent ce que le client doit
+      avoirs: { where: { statut: { notIn: ['BROUILLON', 'ANNULEE'] } }, select: { totalTTC: true } },
+    },
   });
 
   if (!facture) return;
   if (facture.statut === 'BROUILLON' || facture.statut === 'ANNULEE') return;
+
+  const totalAvoirs = facture.type === 'AVOIR'
+    ? 0
+    : (facture.avoirs ?? []).reduce((sum: number, a: any) => sum + Math.abs(a.totalTTC), 0);
+  // Montant réellement dû par le client une fois les avoirs déduits
+  const du = Math.max(facture.totalTTC - totalAvoirs, 0);
 
   // Seuls les paiements ENCAISSE comptent comme réellement encaissés
   const totalPaye = facture.paiements
@@ -230,22 +240,32 @@ async function updateFacturePaiementStatus(factureId: string, tx?: any) {
     .reduce((sum: number, p: any) => sum + p.montant, 0);
 
   let statut: string;
-  if (facture.totalTTC <= 0) {
+  if (facture.type === 'AVOIR') {
+    // Un avoir ne se paie pas et ne passe jamais « en retard »
+    statut = 'VALIDEE';
+  } else if (du <= 0.005) {
+    statut = 'PAYEE'; // soldée (par paiement et/ou avoir)
+  } else if (totalPaye >= du - 0.005) {
     statut = 'PAYEE';
-  } else if (totalPaye >= facture.totalTTC) {
-    statut = 'PAYEE';
-  } else if (totalEnAttente > 0 && totalPaye + totalEnAttente >= facture.totalTTC) {
+  } else if (totalEnAttente > 0 && totalPaye + totalEnAttente >= du - 0.005) {
     statut = 'EN_ATTENTE_ENCAISSEMENT';
   } else if (totalPaye > 0 || totalEnAttente > 0) {
     statut = 'PARTIELLEMENT_PAYEE';
+  } else if (facture.statut === 'EN_RETARD' && facture.dateEcheance && facture.dateEcheance < new Date()) {
+    statut = 'EN_RETARD';
   } else {
     statut = 'VALIDEE';
   }
 
   await db.facture.update({
     where: { id: factureId },
-    data: { totalPaye, totalEnAttente, statut },
+    data: { totalPaye, totalEnAttente, totalAvoirs, statut },
   });
+}
+
+/** Après création / modification / annulation / suppression d'un avoir : remet à jour sa facture d'origine. */
+async function rafraichirFactureOrigine(factureOrigineId?: string | null, tx?: any) {
+  if (factureOrigineId) await updateFacturePaiementStatus(factureOrigineId, tx);
 }
 
 export const commerceController = {
@@ -1162,6 +1182,23 @@ export const commerceController = {
 
       const lignes = await buildLignes(data.lignes, sign);
       const totals = computeTotals(lignes, data.remiseGlobalPct, data.remiseGlobalMontant, 1);
+
+      // Les avoirs d'une facture ne peuvent pas dépasser son montant TTC
+      if (factureType === 'AVOIR' && data.factureOrigineId) {
+        const origine = await prisma.facture.findUnique({
+          where: { id: data.factureOrigineId },
+          select: { ref: true, totalTTC: true, avoirs: { where: { statut: { notIn: ['BROUILLON', 'ANNULEE'] } }, select: { totalTTC: true } } },
+        });
+        if (origine) {
+          const dejaCredite = origine.avoirs.reduce((sum, a) => sum + Math.abs(a.totalTTC), 0);
+          const disponible = origine.totalTTC - dejaCredite;
+          if (Math.abs(totals.totalTTC) > disponible + 0.01) {
+            return next(new AppError(400,
+              `L'avoir (${Math.abs(totals.totalTTC).toFixed(2)} DA) dépasse ce qui reste à créditer sur ${origine.ref} (${Math.max(disponible, 0).toFixed(2)} DA)`));
+          }
+        }
+      }
+
       const refType = factureType === 'AVOIR' ? 'FACTURE_AVOIR' : 'FACTURE';
       const ref = data.ref || (await generateReference(refType, dateFacture));
       const statut = data.statut ?? (factureType === 'AVOIR' ? 'VALIDEE' : 'BROUILLON');
@@ -1251,6 +1288,11 @@ export const commerceController = {
       });
 
       await createAuditLog(req.user!.id, 'CREATE', 'Facture', facture.id, { after: facture });
+
+      // Un avoir validé réduit ce que doit le client sur la facture d'origine
+      if (factureType === 'AVOIR' && statut !== 'BROUILLON') {
+        await rafraichirFactureOrigine(facture.factureOrigineId);
+      }
 
       // Émettre l'événement de création
       facturationEvents.emitEvent({
@@ -1435,6 +1477,14 @@ export const commerceController = {
         ...(isCorrectionApresValidation && { action: 'MODIFICATION_APRES_VALIDATION' }),
       } as any);
 
+      // Avoir modifié ou annulé : la facture d'origine se remet à jour
+      if (existing.type === 'AVOIR') {
+        await rafraichirFactureOrigine(existing.factureOrigineId);
+      } else if (isCorrectionApresValidation) {
+        // Facture corrigée : son total a pu changer par rapport aux avoirs déjà imputés
+        await updateFacturePaiementStatus(existing.id);
+      }
+
       // Émettre des événements selon le changement de statut
       if (wasValidated) {
         facturationEvents.emitEvent({
@@ -1463,8 +1513,10 @@ export const commerceController = {
   async deleteFacture(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
+      const aSupprimer = await prisma.facture.findUnique({ where: { id }, select: { type: true, factureOrigineId: true } });
       await prisma.facture.delete({ where: { id } });
       await createAuditLog(req.user!.id, 'DELETE', 'Facture', id);
+      if (aSupprimer?.type === 'AVOIR') await rafraichirFactureOrigine(aSupprimer.factureOrigineId);
       res.json({ message: 'Facture supprimée' });
     } catch (error) {
       logger.error({ err: error }, 'Delete facture error');
@@ -1536,6 +1588,7 @@ export const commerceController = {
       });
 
       await createAuditLog(req.user!.id, 'UPDATE', 'Facture', facture.id, { action: 'VALIDATION', after: facture } as any);
+      if (facture.type === 'AVOIR') await rafraichirFactureOrigine((facture as any).factureOrigineId);
 
       // Émettre l'événement
       facturationEvents.emitEvent({
@@ -1624,7 +1677,7 @@ export const commerceController = {
       }
 
       // Pour les chèques, on vérifie le reste incluant ce qui est en attente
-      const resteAPayer = facture.totalTTC - facture.totalPaye - (facture.totalEnAttente ?? 0);
+      const resteAPayer = facture.totalTTC - (facture.totalAvoirs ?? 0) - facture.totalPaye - (facture.totalEnAttente ?? 0);
       if (data.montant > resteAPayer + 0.01) {
         return res.status(400).json({ error: `Le montant dépasse le reste à payer (${resteAPayer.toFixed(2)})` });
       }
@@ -1685,7 +1738,7 @@ export const commerceController = {
             ref: facture.ref,
             clientNom: facture.client.nomEntreprise,
             montantPaye: paiement.montant,
-            resteAPayer: facture.totalTTC - (factureUpdated?.totalPaye ?? 0),
+            resteAPayer: facture.totalTTC - (factureUpdated?.totalAvoirs ?? 0) - (factureUpdated?.totalPaye ?? 0),
           },
           userId: req.user?.id,
           timestamp: new Date(),

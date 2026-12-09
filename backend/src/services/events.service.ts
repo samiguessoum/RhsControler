@@ -249,15 +249,16 @@ export async function checkOverdueInvoices(): Promise<void> {
   today.setHours(0, 0, 0, 0);
 
   // Factures clients en retard
-  const facturesEnRetard = await prisma.facture.findMany({
+  const facturesEnRetard = (await prisma.facture.findMany({
     where: {
       dateEcheance: { lt: today },
+      type: { not: 'AVOIR' }, // un avoir ne passe jamais « en retard »
       statut: { in: ['VALIDEE', 'PARTIELLEMENT_PAYEE'] },
     },
     include: {
       client: { select: { nomEntreprise: true } },
     },
-  });
+  })).filter((f) => f.totalTTC - (f.totalAvoirs ?? 0) - f.totalPaye > 0.005); // soldée par avoir
 
   for (const facture of facturesEnRetard) {
     const joursRetard = Math.floor((today.getTime() - new Date(facture.dateEcheance!).getTime()) / (1000 * 60 * 60 * 24));
@@ -278,7 +279,7 @@ export async function checkOverdueInvoices(): Promise<void> {
         ref: facture.ref,
         clientNom: facture.client.nomEntreprise,
         joursRetard,
-        resteAPayer: facture.totalTTC - facture.totalPaye,
+        resteAPayer: facture.totalTTC - (facture.totalAvoirs ?? 0) - facture.totalPaye,
       },
       timestamp: new Date(),
     });

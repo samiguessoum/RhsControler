@@ -1341,6 +1341,9 @@ model Facture {
   paiements Paiement[]
   relances  FactureRelance[]
 
+  // Facture : montant TTC des avoirs validés qui lui sont imputés (reste à payer = TTC − avoirs − payé)
+  totalAvoirs      Float     @default(0)
+
   // Avoir : facture d'origine (affichée « Avoir sur facture … » sous le numéro)
   factureOrigineId String?
   factureOrigine   Facture?  @relation("AvoirsFacture", fields: [factureOrigineId], references: [id], onDelete: SetNull)

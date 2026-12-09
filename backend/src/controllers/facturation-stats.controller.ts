@@ -502,16 +502,17 @@ export const facturationStatsController = {
       const today = new Date();
 
       // Factures clients en retard
-      const facturesClientsEnRetard = await prisma.facture.findMany({
+      const facturesClientsEnRetard = (await prisma.facture.findMany({
         where: {
           dateEcheance: { lt: today },
+          type: { not: 'AVOIR' }, // un avoir ne se paie pas
           statut: { in: ['VALIDEE', 'EN_RETARD', 'PARTIELLEMENT_PAYEE'] },
         },
         include: {
           client: { select: { id: true, nomEntreprise: true, code: true } },
         },
         orderBy: { dateEcheance: 'asc' },
-      });
+      })).filter((f) => f.totalTTC - (f.totalAvoirs ?? 0) - f.totalPaye > 0.005); // soldées par avoir : pas en retard
 
       // Factures fournisseurs en retard
       const facturesFournisseursEnRetard = await prisma.factureFournisseur.findMany({
@@ -541,7 +542,7 @@ export const facturationStatsController = {
         facturesClients: facturesClientsEnRetard.map((f) => ({
           ...f,
           joursRetard: Math.floor((today.getTime() - f.dateEcheance!.getTime()) / (1000 * 60 * 60 * 24)),
-          resteAPayer: f.totalTTC - f.totalPaye,
+          resteAPayer: f.totalTTC - (f.totalAvoirs ?? 0) - f.totalPaye,
         })),
         facturesFournisseurs: facturesFournisseursEnRetard.map((f) => ({
           ...f,

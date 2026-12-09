@@ -1612,6 +1612,7 @@ export interface Facture {
   notes?: string;
   conditions?: string;
   mentionSpeciale?: string;
+  totalAvoirs?: number;
   factureOrigineId?: string | null;
   factureOrigine?: { id: string; ref: string } | null;
   avoirs?: { id: string; ref: string; statut: FactureStatut }[];
