@@ -12,6 +12,7 @@ import {
   Trash2,
   CheckCircle2,
   Pencil,
+  PackageCheck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -390,6 +391,13 @@ export function FacturationPage() {
 
   const [paiementFacture, setPaiementFacture] = useState<{ id: string; montant: number; datePaiement?: string }>({ id: '', montant: 0 });
   const [paiementCharge, setPaiementCharge] = useState<{ id: string; montant: number; datePaiement?: string }>({ id: '', montant: 0 });
+  // Réception d'une commande fournisseur : quantité reçue au total, par ligne
+  const [reception, setReception] = useState<{
+    id: string;
+    ref: string;
+    dateLivraison: string;
+    lignes: Array<{ id: string; libelle: string; quantite: number; dejaRecue: number; quantiteRecue: number; stocke: boolean }>;
+  } | null>(null);
 
   const totalsCommandeFournisseur = useMemo(() => computeTotals(commandeFournisseurForm.lignes), [commandeFournisseurForm.lignes]);
   const totalsFacture = useMemo(() => computeTotals(factureForm.lignes), [factureForm.lignes]);
@@ -519,6 +527,45 @@ export function FacturationPage() {
       toast.error(error?.response?.data?.error || 'Erreur lors de la validation');
     },
   });
+
+  const receptionCommandeFournisseur = useMutation({
+    mutationFn: () => commandesFournisseursApi.reception(reception!.id, {
+      dateLivraison: reception!.dateLivraison || undefined,
+      lignes: reception!.lignes.map((l) => ({ id: l.id, quantiteRecue: l.quantiteRecue })),
+    }),
+    onSuccess: (data) => {
+      toast.success(data?.message || 'Réception enregistrée');
+      queryClient.invalidateQueries({ queryKey: ['achats', 'commandes-fournisseurs'] });
+      queryClient.invalidateQueries({ queryKey: ['produits-services'] });
+      setReception(null);
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || 'Erreur lors de la réception');
+    },
+  });
+
+  const ouvrirReception = async (id: string) => {
+    try {
+      const cmd: any = await commandesFournisseursApi.get(id);
+      const full = cmd.commande ?? cmd;
+      setReception({
+        id: full.id,
+        ref: full.ref,
+        dateLivraison: new Date().toISOString().slice(0, 10),
+        lignes: (full.lignes || []).map((l: any) => ({
+          id: l.id,
+          libelle: l.libelle || l.produitService?.nom || '—',
+          quantite: l.quantite,
+          dejaRecue: l.quantiteRecue || 0,
+          // Par défaut : tout ce qui restait à recevoir
+          quantiteRecue: Math.max(l.quantite, l.quantiteRecue || 0),
+          stocke: !!l.produitServiceId,
+        })),
+      });
+    } catch {
+      toast.error('Erreur lors du chargement de la commande');
+    }
+  };
 
   const validerFactureFournisseur = useMutation({
     mutationFn: (id: string) => facturesFournisseursApi.valider(id),
@@ -718,6 +765,18 @@ export function FacturationPage() {
                                     onClick={() => validerCommandeFournisseur.mutate(cf.id)}
                                   >
                                     <CheckCircle2 className="h-4 w-4" />
+                                  </Button>
+                                </Tooltip>
+                              )}
+                              {canManage && ['ENVOYEE', 'CONFIRMEE', 'EN_RECEPTION'].includes(cf.statut) && (
+                                <Tooltip content="Réceptionner">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                                    onClick={() => ouvrirReception(cf.id)}
+                                  >
+                                    <PackageCheck className="h-4 w-4" />
                                   </Button>
                                 </Tooltip>
                               )}
@@ -1082,6 +1141,75 @@ export function FacturationPage() {
       {/* ============ DIALOGS ============ */}
 
       {/* Commande Fournisseur Dialog */}
+      <Dialog open={!!reception} onOpenChange={(open) => { if (!open) setReception(null); }}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Réception — {reception?.ref}</DialogTitle>
+            <DialogDescription>
+              Indiquez la quantité reçue au total pour chaque ligne. La différence avec ce qui était déjà reçu
+              entre en stock pour les produits du catalogue.
+            </DialogDescription>
+          </DialogHeader>
+          {reception && (
+            <div className="space-y-4">
+              <div className="space-y-1 max-w-xs">
+                <Label>Date de livraison</Label>
+                <Input
+                  type="date"
+                  value={reception.dateLivraison}
+                  onChange={(e) => setReception({ ...reception, dateLivraison: e.target.value })}
+                />
+              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Article</TableHead>
+                    <TableHead className="text-right">Commandé</TableHead>
+                    <TableHead className="text-right">Déjà reçu</TableHead>
+                    <TableHead className="text-right w-32">Reçu au total</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {reception.lignes.map((l, i) => (
+                    <TableRow key={l.id}>
+                      <TableCell>
+                        <div className="font-medium">{l.libelle}</div>
+                        {!l.stocke && <div className="text-xs text-amber-700">Saisie libre : pas d'entrée en stock</div>}
+                      </TableCell>
+                      <TableCell className="text-right">{l.quantite}</TableCell>
+                      <TableCell className="text-right">{l.dejaRecue}</TableCell>
+                      <TableCell className="text-right">
+                        <Input
+                          type="number"
+                          min={0}
+                          step="any"
+                          className="h-8 text-right"
+                          value={l.quantiteRecue}
+                          onChange={(e) => {
+                            const v = Math.max(0, Number(e.target.value) || 0);
+                            const lignes = reception.lignes.map((x, j) => (j === i ? { ...x, quantiteRecue: v } : x));
+                            setReception({ ...reception, lignes });
+                          }}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReception(null)}>Annuler</Button>
+            <Button
+              disabled={receptionCommandeFournisseur.isPending}
+              onClick={() => receptionCommandeFournisseur.mutate()}
+            >
+              {receptionCommandeFournisseur.isPending ? 'Enregistrement...' : 'Enregistrer la réception'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={showCmdFournisseurDialog} onOpenChange={(open) => {
         setShowCmdFournisseurDialog(open);
         if (!open) {

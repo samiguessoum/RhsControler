@@ -4,6 +4,7 @@ import { AuthRequest } from '../middleware/auth.middleware.js';
 import { createAuditLog } from './audit.controller.js';
 import logger from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
+import { stockService } from '../services/stock.service.js';
 
 
 const DEFAULT_PREFIX = 'CF';
@@ -271,6 +272,10 @@ export const commandeFournisseurController = {
       if (!existing) {
         return res.status(404).json({ error: 'Commande fournisseur non trouvée' });
       }
+      // Les lignes ne se modifient qu'en brouillon : après envoi, les quantités reçues et le stock en dépendent
+      if (existing.statut !== 'BROUILLON' && data.lignes) {
+        return res.status(400).json({ error: 'Seule une commande en brouillon peut être modifiée. Utilisez la réception pour les quantités reçues.' });
+      }
 
       let lignesData = undefined;
       let totals = undefined;
@@ -332,6 +337,14 @@ export const commandeFournisseurController = {
   async delete(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
+      const existing = await prisma.commandeFournisseur.findUnique({ where: { id }, include: { lignes: true } });
+      if (!existing) {
+        return res.status(404).json({ error: 'Commande fournisseur non trouvée' });
+      }
+      // Une commande déjà (partiellement) reçue a fait entrer du stock : on ne la supprime pas
+      if (!['BROUILLON', 'ANNULEE'].includes(existing.statut) || existing.lignes.some((l) => l.quantiteRecue > 0)) {
+        return res.status(400).json({ error: 'Seule une commande en brouillon ou annulée, sans réception, peut être supprimée' });
+      }
       await prisma.commandeFournisseur.delete({ where: { id } });
       await createAuditLog(req.user!.id, 'DELETE', 'CommandeFournisseur', id);
       res.json({ message: 'Commande fournisseur supprimée' });
@@ -355,55 +368,88 @@ export const commandeFournisseurController = {
       if (!existing) {
         return res.status(404).json({ error: 'Commande fournisseur non trouvée' });
       }
+      if (existing.statut === 'BROUILLON' || existing.statut === 'ANNULEE') {
+        return res.status(400).json({ error: 'Validez la commande avant d\'enregistrer une réception' });
+      }
 
-      // Mettre à jour les quantités reçues si fournies
-      if (lignes && Array.isArray(lignes)) {
-        for (const ligne of lignes) {
-          if (ligne.id && ligne.quantiteRecue !== undefined) {
-            await prisma.commandeFournisseurLigne.update({
-              where: { id: ligne.id },
-              data: { quantiteRecue: ligne.quantiteRecue },
-            });
-          }
+      const lignesExistantes = new Map(existing.lignes.map((l) => [l.id, l]));
+      const saisies = Array.isArray(lignes) ? lignes : [];
+      for (const ligne of saisies) {
+        if (!lignesExistantes.has(ligne.id)) {
+          return res.status(400).json({ error: 'Ligne inconnue pour cette commande' });
         }
       }
 
-      // Déterminer le statut
-      const updatedLignes = await prisma.commandeFournisseurLigne.findMany({
-        where: { commandeFournisseurId: id },
-      });
+      const commande = await prisma.$transaction(async (tx) => {
+        // Quantités reçues + entrée en stock de la différence (produits stockés du catalogue).
+        // Une correction à la baisse fait sortir la différence.
+        for (const ligne of saisies) {
+          if (ligne.quantiteRecue === undefined) continue;
+          const avant = lignesExistantes.get(ligne.id)!;
+          const delta = ligne.quantiteRecue - avant.quantiteRecue;
+          if (delta === 0) continue;
 
-      const toutRecu = updatedLignes.every((l) => l.quantiteRecue >= l.quantite);
-      const partielRecu = updatedLignes.some((l) => l.quantiteRecue > 0);
+          await tx.commandeFournisseurLigne.update({
+            where: { id: ligne.id },
+            data: { quantiteRecue: ligne.quantiteRecue },
+          });
 
-      let newStatut = existing.statut;
-      if (toutRecu) {
-        newStatut = 'RECUE';
-      } else if (partielRecu) {
-        newStatut = 'EN_RECEPTION';
-      }
+          if (!avant.produitServiceId || !req.user?.id) continue;
+          const produit = await tx.produitService.findUnique({
+            where: { id: avant.produitServiceId },
+            select: { type: true, aStock: true, ratioUnites: true },
+          });
+          if (!produit || produit.type === 'SERVICE' || !produit.aStock) continue;
 
-      const commande = await prisma.commandeFournisseur.update({
-        where: { id },
-        data: {
-          statut: newStatut,
-          dateLivraison: parseDate(dateLivraison) ?? (toutRecu ? new Date() : undefined),
-          updatedById: req.user?.id,
-        },
-        include: {
-          fournisseur: { select: { id: true, nomEntreprise: true } },
-          lignes: {
-            include: {
-              produitService: { select: { id: true, nom: true, reference: true } },
+          // Unité d'achat → unité de stock (ex. 1 carton = 24 unités)
+          const quantiteStock = Math.abs(delta) * (produit.ratioUnites || 1);
+          const result = await stockService.createMouvement(
+            {
+              produitServiceId: avant.produitServiceId,
+              type: delta > 0 ? 'ENTREE' : 'SORTIE',
+              quantite: quantiteStock,
+              motif: `${delta > 0 ? 'Réception' : 'Correction réception'} commande fournisseur ${existing.ref} - ${existing.id}`,
+              reference: existing.id,
+              userId: req.user.id,
+            },
+            tx
+          );
+          if (!result.success) {
+            throw new AppError(400, result.error || 'Mouvement de stock impossible');
+          }
+        }
+
+        const updatedLignes = await tx.commandeFournisseurLigne.findMany({
+          where: { commandeFournisseurId: id },
+        });
+        const toutRecu = updatedLignes.every((l) => l.quantiteRecue >= l.quantite);
+        const partielRecu = updatedLignes.some((l) => l.quantiteRecue > 0);
+        const newStatut = toutRecu ? 'RECUE' : partielRecu ? 'EN_RECEPTION' : existing.statut;
+
+        return tx.commandeFournisseur.update({
+          where: { id },
+          data: {
+            statut: newStatut,
+            dateLivraison: parseDate(dateLivraison) ?? (toutRecu ? new Date() : undefined),
+            updatedById: req.user?.id,
+          },
+          include: {
+            fournisseur: { select: { id: true, nomEntreprise: true } },
+            lignes: {
+              include: {
+                produitService: { select: { id: true, nom: true, reference: true } },
+              },
             },
           },
-        },
+        });
       });
 
       await createAuditLog(req.user!.id, 'UPDATE', 'CommandeFournisseur', commande.id, { after: commande });
 
+      const toutRecu = commande.statut === 'RECUE';
       res.json({ commande, message: toutRecu ? 'Commande entièrement reçue' : 'Réception partielle enregistrée' });
     } catch (error) {
+      if (error instanceof AppError) return next(error);
       logger.error({ err: error }, 'Reception commande fournisseur error');
       return next(new AppError(500, 'Erreur lors de la réception'));
     }
@@ -432,7 +478,7 @@ export const commandeFournisseurController = {
       const commande = await prisma.commandeFournisseur.update({
         where: { id },
         data: {
-          statut: 'VALIDEE' as any,
+          statut: 'CONFIRMEE', // l'enum n'a pas de statut VALIDEE : c'est ce qui faisait planter la validation
           updatedById: req.user?.id,
         },
         include: {
