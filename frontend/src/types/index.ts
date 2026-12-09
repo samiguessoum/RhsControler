@@ -1682,6 +1682,7 @@ export type CreateFactureInput = Omit<CreateDevisInput, 'statut' | 'dateDevis' |
   type?: FactureType;
   mentionSpeciale?: string;
   factureOrigineId?: string;
+  retourStock?: boolean;
 };
 
 export interface FactureRelance {

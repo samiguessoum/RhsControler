@@ -1239,6 +1239,14 @@ export const commerceController = {
           }
         }
 
+        // Avoir de produits avec retour de marchandise : les quantités rentrent en stock
+        if (statut === 'VALIDEE' && factureType === 'AVOIR' && data.retourStock && req.user?.id) {
+          const retour = await stockService.processRetourAvoir(newFacture.id, newFacture.lignes, req.user.id, tx);
+          if (!retour.success) {
+            throw new Error(`Erreur stock: ${retour.errors.join(', ')}`);
+          }
+        }
+
         return newFacture;
       });
 

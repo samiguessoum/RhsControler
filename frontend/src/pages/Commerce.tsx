@@ -5779,6 +5779,24 @@ export function CommercePage() {
               </div>
             </div>
 
+            {factureForm.type === 'AVOIR' && factureForm.typeDocument === 'PRODUIT' && !editingFactureId && (
+              <label className="flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50/50 p-3 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-emerald-600"
+                  checked={!!factureForm.retourStock}
+                  onChange={(e) => setFactureForm({ ...factureForm, retourStock: e.target.checked })}
+                />
+                <span>
+                  <span className="font-medium">Les produits sont retournés en stock</span>
+                  <span className="block text-xs text-muted-foreground">
+                    À cocher si la marchandise revient chez vous. Les quantités des lignes reliées au catalogue rentrent en stock.
+                    Laisser décoché pour un simple geste commercial.
+                  </span>
+                </span>
+              </label>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Date de facturation</Label>

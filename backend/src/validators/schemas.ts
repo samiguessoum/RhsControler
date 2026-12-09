@@ -1035,6 +1035,7 @@ export const createFactureSchema = z.object({
   conditions: z.string().optional(),
   mentionSpeciale: z.string().optional().nullable(),
   factureOrigineId: z.string().uuid().optional().nullable(), // Avoir : facture d'origine
+  retourStock: z.boolean().optional(), // Avoir de produits : la marchandise revient en stock
   lignes: z.array(commerceLigneSchema).min(1, 'Au moins une ligne requise'),
 });
 

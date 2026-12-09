@@ -428,6 +428,49 @@ export const stockService = {
   },
 
   /**
+   * Avoir avec retour de marchandise : les produits stockés du catalogue rentrent en stock.
+   * Motif « Retour avoir client - <avoirId> ».
+   */
+  async processRetourAvoir(
+    avoirId: string,
+    lignes: LigneFacture[],
+    userId: string,
+    tx?: Prisma.TransactionClient
+  ): Promise<{ success: boolean; errors: string[] }> {
+    const errors: string[] = [];
+    const db = tx || prisma;
+    const produitIds = lignes.map((l) => l.produitServiceId).filter((id): id is string => !!id);
+    if (produitIds.length === 0) return { success: true, errors };
+
+    const produits = await db.produitService.findMany({
+      where: { id: { in: produitIds } },
+      select: { id: true, type: true, aStock: true },
+    });
+    const produitMap = new Map(produits.map((p) => [p.id, p]));
+
+    for (const ligne of lignes) {
+      if (!ligne.produitServiceId) continue;
+      const produit = produitMap.get(ligne.produitServiceId);
+      if (!produit || produit.type === 'SERVICE' || !produit.aStock) continue;
+      const quantite = Math.abs(ligne.quantite);
+      if (!quantite) continue;
+      const result = await this.createMouvement(
+        {
+          produitServiceId: ligne.produitServiceId,
+          type: 'ENTREE',
+          quantite,
+          motif: `Retour avoir client - ${avoirId}`,
+          reference: avoirId,
+          userId,
+        },
+        tx
+      );
+      if (!result.success && result.error) errors.push(result.error);
+    }
+    return { success: errors.length === 0, errors };
+  },
+
+  /**
    * Met à jour le stock lors de la réception d'une commande fournisseur (entrée de stock)
    */
   async processReceptionFournisseur(
