@@ -128,7 +128,8 @@ function exportMoisG50Csv(mois: any, annee: number) {
   rows.push(''); rows.push(['RÉSUMÉ', '', '', '', 'Base HT', 'TVA', ''].join(S));
   rows.push(['TVA Collectée', '', '', '', fmtCsv(mois.tvaCollectee?.total?.montantHT ?? 0), fmtCsv(mois.tvaCollectee?.total?.montantTVA ?? 0), ''].join(S));
   rows.push(['TVA Déductible', '', '', '', fmtCsv(mois.tvaDeductible?.total?.montantHT ?? 0), fmtCsv(mois.tvaDeductible?.total?.montantTVA ?? 0), ''].join(S));
-  rows.push([`TVA NETTE ${(mois.tvaNette ?? 0) > 0 ? 'À VERSER' : 'CRÉDIT'}`, '', '', '', '', fmtCsv(Math.abs(mois.tvaNette ?? 0)), ''].join(S));
+  if ((mois.creditReporte ?? 0) > 0) rows.push(['Crédit reporté du mois précédent', '', '', '', '', fmtCsv(-(mois.creditReporte ?? 0)), ''].join(S));
+  rows.push([`TVA NETTE ${(mois.tvaNette ?? 0) > 0 ? 'À VERSER' : 'CRÉDIT À REPORTER'}`, '', '', '', '', fmtCsv(Math.abs(mois.tvaNette ?? 0)), ''].join(S));
   downloadCsv(rows.join('\n'), `G50_${mois.nomMois}_${annee}.csv`);
 }
 function exportAnnuelG50Csv(g50Data: any) {
@@ -231,7 +232,8 @@ export function FinancePage() {
   const montantRetard = facturesEnRetard.reduce((s: number, f: any) => s + (f.resteAPayer || 0), 0);
   const tvaCollectee = tvaStats?.tvaCollectee?.montant || 0;
   const tvaDeductible = tvaStats?.tvaDeductible?.montant || 0;
-  const tvaAPayer = tvaStats?.tvaNette || 0;
+  const tvaAPayer = tvaStats?.aPayer || 0;   // à verser sur l'année, après report des crédits
+  const tvaCredit = tvaStats?.credit || 0;    // crédit restant à reporter
   const nbCommandesFacturables = commandesFacturables?.commandesClients?.length || 0;
   const recentFactures = facturesData?.factures?.slice(0, 6) || [];
   const topClients = topClientsData?.topClients || [];
@@ -456,10 +458,16 @@ export function FinancePage() {
                       <span className="text-gray-600">Déductible</span>
                       <span className="font-bold text-blue-700">{fmt(tvaDeductible)}</span>
                     </div>
-                    <div className={cn('flex justify-between items-center p-2.5 rounded-lg text-sm', tvaAPayer >= 0 ? 'bg-orange-50' : 'bg-green-50')}>
-                      <span className="font-semibold text-gray-700">{tvaAPayer >= 0 ? 'À verser' : 'Crédit TVA'}</span>
-                      <span className={cn('font-black', tvaAPayer >= 0 ? 'text-orange-700' : 'text-green-700')}>{fmt(Math.abs(tvaAPayer))}</span>
+                    <div className="flex justify-between items-center p-2.5 rounded-lg text-sm bg-orange-50">
+                      <span className="font-semibold text-gray-700">À verser (G50 de l'année)</span>
+                      <span className="font-black text-orange-700">{fmt(tvaAPayer)}</span>
                     </div>
+                    {tvaCredit > 0 && (
+                      <div className="flex justify-between items-center p-2.5 rounded-lg text-sm bg-green-50">
+                        <span className="font-semibold text-gray-700">Crédit à reporter</span>
+                        <span className="font-black text-green-700">{fmt(tvaCredit)}</span>
+                      </div>
+                    )}
                   </div>
                   <Button variant="outline" size="sm" className="w-full mt-3 text-xs" onClick={() => setActiveTab('g50')}>
                     <FileText className="h-3.5 w-3.5 mr-1.5" /> Détail G50 mensuel
@@ -601,6 +609,12 @@ export function FinancePage() {
                         <p className="text-muted-foreground">Déductible</p>
                         <p className="font-bold text-blue-700">{fmtFull(currentMoisData.tvaDeductible?.total?.montantTVA || 0)}</p>
                       </div>
+                      {(currentMoisData.creditReporte || 0) > 0 && (
+                        <div className="text-center">
+                          <p className="text-muted-foreground">Crédit reporté</p>
+                          <p className="font-bold text-green-700">− {fmtFull(currentMoisData.creditReporte)}</p>
+                        </div>
+                      )}
                       <div className="text-center">
                         <p className="text-muted-foreground">{(currentMoisData.tvaNette || 0) > 0 ? 'TVA à verser' : 'Crédit TVA'}</p>
                         <p className={cn('font-bold text-lg', (currentMoisData.tvaNette || 0) > 0 ? 'text-orange-700' : 'text-green-700')}>
@@ -618,7 +632,7 @@ export function FinancePage() {
               <KpiCard title="TVA collectée" value={fmt(g50Data?.totalAnnuel?.tvaCollectee || 0)} sub={`Année ${selectedYear}`} icon={TrendingUp} />
               <KpiCard title="dont Produits" value={fmt(g50Data?.moisDetails?.reduce((s: number, m: any) => s + (m.tvaCollectee?.produits?.montantTVA || 0), 0) || 0)} sub="Sur date de facturation" icon={Receipt} />
               <KpiCard title="dont Services" value={fmt(g50Data?.moisDetails?.reduce((s: number, m: any) => s + (m.tvaCollectee?.services?.montantTVA || 0), 0) || 0)} sub="Sur encaissement" icon={Receipt} />
-              <KpiCard title="TVA à verser" value={fmt(g50Data?.totalAnnuel?.aPayer || 0)} sub="Collectée − Déductible" icon={AlertTriangle} color={(g50Data?.totalAnnuel?.aPayer || 0) > 0 ? 'orange' : 'green'} />
+              <KpiCard title="TVA à verser" value={fmt(g50Data?.totalAnnuel?.aPayer || 0)} sub={(g50Data?.totalAnnuel?.credit || 0) > 0 ? `Crédit à reporter : ${fmt(g50Data.totalAnnuel.credit)}` : 'Après report des crédits'} icon={AlertTriangle} color={(g50Data?.totalAnnuel?.aPayer || 0) > 0 ? 'orange' : 'green'} />
             </div>
 
             {/* Tableau G50 */}
@@ -674,6 +688,9 @@ export function FinancePage() {
                               <TableCell className="text-right font-medium text-blue-700">{fmtFull(mois.tvaDeductible?.total?.montantTVA || 0)}</TableCell>
                               <TableCell className={cn('text-right font-bold', (mois.tvaNette || 0) > 0 ? 'text-orange-700' : (mois.tvaNette || 0) < 0 ? 'text-green-700' : 'text-muted-foreground')}>
                                 {(mois.tvaNette || 0) < 0 && '− '}{fmtFull(Math.abs(mois.tvaNette || 0))}
+                                {(mois.creditReporte || 0) > 0 && (
+                                  <div className="text-[11px] font-normal text-muted-foreground">dont crédit reporté − {fmtFull(mois.creditReporte)}</div>
+                                )}
                               </TableCell>
                               <TableCell className="text-center">
                                 {!hasData ? <Badge variant="outline" className="text-xs">Néant</Badge>

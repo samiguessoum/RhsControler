@@ -6,6 +6,239 @@ import logger from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 
 
+
+const MOIS_NOMS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+
+/**
+ * G50 d'une année, mois par mois, AVANT report de crédit :
+ * - ventes de produits : TVA exigible à la facturation (art. 14 CTCA, livraison juridique = facture) ;
+ * - prestations de services : TVA exigible à l'encaissement, au prorata de chaque paiement encaissé ;
+ * - TVA déductible : factures fournisseurs et charges du mois.
+ */
+async function calculerG50Brut(year: number) {
+  const startDate = new Date(year, 0, 1);
+  const endDate = new Date(year, 11, 31, 23, 59, 59);
+
+  // 1. TVA collectée produits — exigible à la date de facturation
+  const facturesProduits = await prisma.facture.findMany({
+    where: {
+      dateFacture: { gte: startDate, lte: endDate },
+      // PRODUIT ou non renseigné → TVA à la facturation.
+      // (« not: 'SERVICE' » seul exclut aussi les valeurs vides en SQL, d'où le OR explicite)
+      OR: [{ typeDocument: { not: 'SERVICE' } }, { typeDocument: null }],
+      statut: { notIn: ['BROUILLON', 'ANNULEE'] },
+      type: { not: 'ACOMPTE' },
+    },
+    select: {
+      id: true, ref: true, type: true,
+      client: { select: { nomEntreprise: true } },
+      dateFacture: true, totalHT: true, totalTVA: true, totalTTC: true, statut: true,
+    },
+    orderBy: { dateFacture: 'asc' },
+  });
+
+  // 2. TVA collectée services — exigible à l'encaissement
+  const paiementsServices = await prisma.paiement.findMany({
+    where: {
+      statut: 'ENCAISSE',
+      OR: [
+        { dateEncaissement: { gte: startDate, lte: endDate } },
+        { dateEncaissement: null, datePaiement: { gte: startDate, lte: endDate } },
+      ],
+      facture: {
+        typeDocument: 'SERVICE',
+        statut: { notIn: ['BROUILLON', 'ANNULEE'] },
+      },
+    },
+    include: {
+      facture: {
+        select: {
+          id: true, ref: true, type: true,
+          client: { select: { nomEntreprise: true } },
+          totalHT: true, totalTVA: true, totalTTC: true,
+        },
+      },
+    },
+    orderBy: { datePaiement: 'asc' },
+  });
+
+  // 3. TVA déductible — achats fournisseurs
+  const facturesFournisseurs = await prisma.factureFournisseur.findMany({
+    where: {
+      dateFacture: { gte: startDate, lte: endDate },
+      statut: { not: 'BROUILLON' },
+    },
+    select: {
+      id: true, ref: true,
+      fournisseur: { select: { nomEntreprise: true } },
+      dateFacture: true, totalHT: true, totalTVA: true, totalTTC: true,
+    },
+    orderBy: { dateFacture: 'asc' },
+  });
+
+  // 4. TVA déductible — charges
+  const charges = await prisma.charge.findMany({
+    where: {
+      dateCharge: { gte: startDate, lte: endDate },
+      statut: { not: 'ANNULEE' },
+    },
+    select: {
+      id: true, libelle: true,
+      fournisseur: { select: { nomEntreprise: true } },
+      dateCharge: true, montantHT: true, montantTVA: true, montantTTC: true,
+    },
+    orderBy: { dateCharge: 'asc' },
+  });
+
+  const moisDetails = Array.from({ length: 12 }, (_, i) => {
+    const mois = i + 1;
+
+    // Factures produits du mois (AVOIR = signe négatif)
+    const factProduitsMois = facturesProduits.filter(f => new Date(f.dateFacture).getMonth() === i);
+    // Avoirs : toujours en déduction, que leur total soit stocké négatif (cas normal) ou positif
+    const tvaCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -Math.abs(f.totalTVA) : f.totalTVA), 0);
+    const htCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -Math.abs(f.totalHT) : f.totalHT), 0);
+
+    // Paiements services du mois
+    const paiServMois = paiementsServices.filter(p => {
+      const d = new Date((p.dateEncaissement ?? p.datePaiement) as Date);
+      return d.getMonth() === i;
+    });
+    const paiementsServicesDetail = paiServMois.map(p => {
+      const tvaRate = p.facture.totalTTC > 0 ? p.facture.totalTVA / p.facture.totalTTC : 0;
+      const sign = p.facture.type === 'AVOIR' ? -1 : 1;
+      const tvaProportionnelle = p.montant * tvaRate * sign;
+      const htProportionnel = (p.montant - p.montant * tvaRate) * sign;
+      return {
+        id: p.id,
+        factureId: p.factureId,
+        factureRef: p.facture.ref,
+        factureType: p.facture.type,
+        client: p.facture.client,
+        datePaiement: p.datePaiement,
+        dateEncaissement: p.dateEncaissement,
+        montantEncaisse: p.montant,
+        htProportionnel,
+        tvaProportionnelle,
+      };
+    });
+    const tvaCollecteeServices = paiementsServicesDetail.reduce((s, p) => s + p.tvaProportionnelle, 0);
+    const htCollecteeServices = paiementsServicesDetail.reduce((s, p) => s + p.htProportionnel, 0);
+
+    // Fournisseurs du mois
+    const fournMois = facturesFournisseurs.filter(f => new Date(f.dateFacture).getMonth() === i);
+    const tvaDeductibleAchats = fournMois.reduce((s, f) => s + f.totalTVA, 0);
+
+    // Charges du mois
+    const chargesMois = charges.filter(c => new Date(c.dateCharge).getMonth() === i);
+    const tvaDeductibleCharges = chargesMois.reduce((s, c) => s + c.montantTVA, 0);
+
+    const tvaCollecteeTotale = tvaCollecteeProduits + tvaCollecteeServices;
+    const tvaDeductibleTotale = tvaDeductibleAchats + tvaDeductibleCharges;
+    const tvaNette = tvaCollecteeTotale - tvaDeductibleTotale;
+
+    return {
+      mois,
+      nomMois: MOIS_NOMS[i],
+      tvaCollectee: {
+        produits: {
+          montantHT: htCollecteeProduits,
+          montantTVA: tvaCollecteeProduits,
+          factures: factProduitsMois,
+        },
+        services: {
+          montantHT: htCollecteeServices,
+          montantTVA: tvaCollecteeServices,
+          paiements: paiementsServicesDetail,
+        },
+        total: {
+          montantHT: htCollecteeProduits + htCollecteeServices,
+          montantTVA: tvaCollecteeTotale,
+        },
+      },
+      tvaDeductible: {
+        achats: {
+          montantHT: fournMois.reduce((s, f) => s + f.totalHT, 0),
+          montantTVA: tvaDeductibleAchats,
+          factures: fournMois,
+        },
+        charges: {
+          montantHT: chargesMois.reduce((s, c) => s + c.montantHT, 0),
+          montantTVA: tvaDeductibleCharges,
+          charges: chargesMois,
+        },
+        total: {
+          montantHT: fournMois.reduce((s, f) => s + f.totalHT, 0) + chargesMois.reduce((s, c) => s + c.montantHT, 0),
+          montantTVA: tvaDeductibleTotale,
+        },
+      },
+      tvaNette,
+      aPayer: tvaNette > 0 ? tvaNette : 0,
+      credit: tvaNette < 0 ? Math.abs(tvaNette) : 0,
+    };
+  });
+
+  return moisDetails;
+}
+
+/** Première année contenant des opérations soumises à TVA (point de départ du report de crédit). */
+async function premiereAnneeTVA(): Promise<number | null> {
+  const [f, ff, c] = await Promise.all([
+    prisma.facture.findFirst({ where: { statut: { notIn: ['BROUILLON', 'ANNULEE'] } }, orderBy: { dateFacture: 'asc' }, select: { dateFacture: true } }),
+    prisma.factureFournisseur.findFirst({ where: { statut: { not: 'BROUILLON' } }, orderBy: { dateFacture: 'asc' }, select: { dateFacture: true } }),
+    prisma.charge.findFirst({ where: { statut: { not: 'ANNULEE' } }, orderBy: { dateCharge: 'asc' }, select: { dateCharge: true } }),
+  ]);
+  const annees = [f?.dateFacture, ff?.dateFacture, c?.dateCharge].filter(Boolean).map((d) => new Date(d as Date).getFullYear());
+  return annees.length ? Math.min(...annees) : null;
+}
+
+/**
+ * G50 avec report du crédit de TVA : un crédit (déductible > collectée) vient en déduction
+ * de la TVA due les mois suivants, y compris d'une année sur l'autre.
+ * Par mois : tvaNetteMois = collectée − déductible ; creditReporte = crédit venant du mois précédent ;
+ * tvaNette = tvaNetteMois − creditReporte (> 0 : à verser ; < 0 : crédit à reporter).
+ */
+export async function calculerG50(year: number) {
+  const debut = (await premiereAnneeTVA()) ?? year;
+  let credit = 0;
+  for (let y = Math.min(debut, year); y < year; y++) {
+    for (const m of await calculerG50Brut(y)) {
+      const net = m.tvaNette - credit;
+      credit = net < 0 ? -net : 0;
+    }
+  }
+  const creditDebutAnnee = credit;
+  const moisDetails = (await calculerG50Brut(year)).map((m) => {
+    const tvaNetteMois = m.tvaNette;
+    const creditReporte = credit;
+    const tvaNette = tvaNetteMois - creditReporte;
+    credit = tvaNette < 0 ? -tvaNette : 0;
+    return {
+      ...m,
+      tvaNetteMois,
+      creditReporte,
+      tvaNette,
+      aPayer: tvaNette > 0 ? tvaNette : 0,
+      credit: tvaNette < 0 ? -tvaNette : 0,
+    };
+  });
+  const totalAnnuel = moisDetails.reduce((acc, m) => ({
+    tvaCollectee: acc.tvaCollectee + m.tvaCollectee.total.montantTVA,
+    tvaDeductible: acc.tvaDeductible + m.tvaDeductible.total.montantTVA,
+    aPayer: acc.aPayer + m.aPayer,
+  }), { tvaCollectee: 0, tvaDeductible: 0, aPayer: 0 });
+  const creditFinAnnee = moisDetails[11].credit;
+  return {
+    moisDetails,
+    creditDebutAnnee,
+    totalAnnuel: {
+      ...totalAnnuel,
+      credit: creditFinAnnee, // crédit restant à reporter sur l'année suivante
+      tvaNette: totalAnnuel.aPayer - creditFinAnnee,
+    },
+  };
+}
+
 export const facturationStatsController = {
   // Statistiques globales de facturation
   async getGlobalStats(req: AuthRequest, res: Response, next: NextFunction) {
@@ -130,104 +363,50 @@ export const facturationStatsController = {
     }
   },
 
-  // Résumé TVA (collectée vs déductible)
+  // Résumé TVA : mêmes règles que la G50 (produits à la facture, services à l'encaissement,
+  // report du crédit), sur l'année, un trimestre ou un mois
   async getTVASummary(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { annee, trimestre, mois } = req.query;
       const year = annee ? parseInt(annee as string) : new Date().getFullYear();
+      const { moisDetails } = await calculerG50(year);
 
-      let startDate: Date;
-      let endDate: Date;
-
-      if (mois) {
-        const month = parseInt(mois as string) - 1;
-        startDate = new Date(year, month, 1);
-        endDate = new Date(year, month + 1, 0, 23, 59, 59);
-      } else if (trimestre) {
+      let moisPeriode: number[];
+      if (mois) moisPeriode = [parseInt(mois as string)];
+      else if (trimestre) {
         const q = parseInt(trimestre as string);
-        startDate = new Date(year, (q - 1) * 3, 1);
-        endDate = new Date(year, q * 3, 0, 23, 59, 59);
-      } else {
-        startDate = new Date(year, 0, 1);
-        endDate = new Date(year, 11, 31, 23, 59, 59);
-      }
+        moisPeriode = [q * 3 - 2, q * 3 - 1, q * 3];
+      } else moisPeriode = Array.from({ length: 12 }, (_, i) => i + 1);
 
-      // TVA collectée (factures clients payées)
-      const tvaCollectee = await prisma.facture.aggregate({
-        where: {
-          dateFacture: { gte: startDate, lte: endDate },
-          statut: { in: ['PAYEE', 'PARTIELLEMENT_PAYEE'] },
-        },
-        _sum: { totalTVA: true },
-      });
-
-      // TVA déductible sur achats (factures fournisseurs payées)
-      const tvaDeductibleAchats = await prisma.factureFournisseur.aggregate({
-        where: {
-          dateFacture: { gte: startDate, lte: endDate },
-          statut: { in: ['PAYEE', 'PARTIELLEMENT_PAYEE'] },
-        },
-        _sum: { totalTVA: true },
-      });
-
-      // TVA déductible sur charges (charges payées)
-      const tvaDeductibleCharges = await prisma.charge.aggregate({
-        where: {
-          dateCharge: { gte: startDate, lte: endDate },
-          statut: { in: ['PAYEE', 'PARTIELLEMENT_PAYEE'] },
-        },
-        _sum: { montantTVA: true },
-      });
-
-      // Détail par taux de TVA pour factures clients
-      const detailTVACollectee = await prisma.factureLigne.groupBy({
-        by: ['tauxTVA'],
-        where: {
-          facture: {
-            dateFacture: { gte: startDate, lte: endDate },
-            statut: { in: ['PAYEE', 'PARTIELLEMENT_PAYEE'] },
-          },
-        },
-        _sum: { totalHT: true, totalTVA: true },
-      });
-
-      // Détail par taux de TVA pour factures fournisseurs
-      const detailTVADeductible = await prisma.factureFournisseurLigne.groupBy({
-        by: ['tauxTVA'],
-        where: {
-          factureFournisseur: {
-            dateFacture: { gte: startDate, lte: endDate },
-            statut: { in: ['PAYEE', 'PARTIELLEMENT_PAYEE'] },
-          },
-        },
-        _sum: { totalHT: true, totalTVA: true },
-      });
-
-      const tvaCollecteeMontant = tvaCollectee._sum.totalTVA || 0;
-      const tvaDeductibleMontant = (tvaDeductibleAchats._sum.totalTVA || 0) + (tvaDeductibleCharges._sum.montantTVA || 0);
-      const tvaNette = tvaCollecteeMontant - tvaDeductibleMontant;
+      const periode = moisDetails.filter((m) => moisPeriode.includes(m.mois));
+      const somme = (f: (m: typeof periode[number]) => number) => periode.reduce((s, m) => s + f(m), 0);
+      const tvaCollecteeMontant = somme((m) => m.tvaCollectee.total.montantTVA);
+      const tvaDeductibleMontant = somme((m) => m.tvaDeductible.total.montantTVA);
+      const aPayer = somme((m) => m.aPayer);
+      const credit = periode.length ? periode[periode.length - 1].credit : 0;
 
       res.json({
         periode: {
           annee: year,
           trimestre: trimestre ? parseInt(trimestre as string) : undefined,
           mois: mois ? parseInt(mois as string) : undefined,
-          debut: startDate,
-          fin: endDate,
+          debut: new Date(year, moisPeriode[0] - 1, 1),
+          fin: new Date(year, moisPeriode[moisPeriode.length - 1], 0, 23, 59, 59),
         },
         tvaCollectee: {
           montant: tvaCollecteeMontant,
-          detail: detailTVACollectee,
+          produits: somme((m) => m.tvaCollectee.produits.montantTVA),
+          services: somme((m) => m.tvaCollectee.services.montantTVA),
         },
         tvaDeductible: {
           montant: tvaDeductibleMontant,
-          achats: tvaDeductibleAchats._sum.totalTVA || 0,
-          charges: tvaDeductibleCharges._sum.montantTVA || 0,
-          detail: detailTVADeductible,
+          achats: somme((m) => m.tvaDeductible.achats.montantTVA),
+          charges: somme((m) => m.tvaDeductible.charges.montantTVA),
         },
-        tvaNette,
-        aPayer: tvaNette > 0 ? tvaNette : 0,
-        credit: tvaNette < 0 ? Math.abs(tvaNette) : 0,
+        // À verser sur la période (après report des crédits) ; crédit restant en fin de période
+        tvaNette: aPayer - credit,
+        aPayer,
+        credit,
       });
     } catch (error) {
       logger.error({ err: error }, 'Get TVA summary error');
@@ -662,177 +841,8 @@ export const facturationStatsController = {
     try {
       const { annee } = req.query;
       const year = annee ? parseInt(annee as string) : new Date().getFullYear();
-      const startDate = new Date(year, 0, 1);
-      const endDate = new Date(year, 11, 31, 23, 59, 59);
-
-      const MOIS_NOMS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
-
-      // 1. TVA collectée produits — exigible à la date de facturation
-      const facturesProduits = await prisma.facture.findMany({
-        where: {
-          dateFacture: { gte: startDate, lte: endDate },
-          typeDocument: { not: 'SERVICE' }, // PRODUIT ou null → TVA à la facturation
-          statut: { notIn: ['BROUILLON', 'ANNULEE'] },
-          type: { not: 'ACOMPTE' },
-        },
-        select: {
-          id: true, ref: true, type: true,
-          client: { select: { nomEntreprise: true } },
-          dateFacture: true, totalHT: true, totalTVA: true, totalTTC: true, statut: true,
-        },
-        orderBy: { dateFacture: 'asc' },
-      });
-
-      // 2. TVA collectée services — exigible à l'encaissement
-      const paiementsServices = await prisma.paiement.findMany({
-        where: {
-          statut: 'ENCAISSE',
-          OR: [
-            { dateEncaissement: { gte: startDate, lte: endDate } },
-            { dateEncaissement: null, datePaiement: { gte: startDate, lte: endDate } },
-          ],
-          facture: {
-            typeDocument: 'SERVICE',
-            statut: { notIn: ['BROUILLON', 'ANNULEE'] },
-          },
-        },
-        include: {
-          facture: {
-            select: {
-              id: true, ref: true, type: true,
-              client: { select: { nomEntreprise: true } },
-              totalHT: true, totalTVA: true, totalTTC: true,
-            },
-          },
-        },
-        orderBy: { datePaiement: 'asc' },
-      });
-
-      // 3. TVA déductible — achats fournisseurs
-      const facturesFournisseurs = await prisma.factureFournisseur.findMany({
-        where: {
-          dateFacture: { gte: startDate, lte: endDate },
-          statut: { not: 'BROUILLON' },
-        },
-        select: {
-          id: true, ref: true,
-          fournisseur: { select: { nomEntreprise: true } },
-          dateFacture: true, totalHT: true, totalTVA: true, totalTTC: true,
-        },
-        orderBy: { dateFacture: 'asc' },
-      });
-
-      // 4. TVA déductible — charges
-      const charges = await prisma.charge.findMany({
-        where: {
-          dateCharge: { gte: startDate, lte: endDate },
-          statut: { not: 'ANNULEE' },
-        },
-        select: {
-          id: true, libelle: true,
-          fournisseur: { select: { nomEntreprise: true } },
-          dateCharge: true, montantHT: true, montantTVA: true, montantTTC: true,
-        },
-        orderBy: { dateCharge: 'asc' },
-      });
-
-      const moisDetails = Array.from({ length: 12 }, (_, i) => {
-        const mois = i + 1;
-
-        // Factures produits du mois (AVOIR = signe négatif)
-        const factProduitsMois = facturesProduits.filter(f => new Date(f.dateFacture).getMonth() === i);
-        // Avoirs : toujours en déduction, que leur total soit stocké négatif (cas normal) ou positif
-        const tvaCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -Math.abs(f.totalTVA) : f.totalTVA), 0);
-        const htCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -Math.abs(f.totalHT) : f.totalHT), 0);
-
-        // Paiements services du mois
-        const paiServMois = paiementsServices.filter(p => {
-          const d = new Date((p.dateEncaissement ?? p.datePaiement) as Date);
-          return d.getMonth() === i;
-        });
-        const paiementsServicesDetail = paiServMois.map(p => {
-          const tvaRate = p.facture.totalTTC > 0 ? p.facture.totalTVA / p.facture.totalTTC : 0;
-          const sign = p.facture.type === 'AVOIR' ? -1 : 1;
-          const tvaProportionnelle = p.montant * tvaRate * sign;
-          const htProportionnel = (p.montant - p.montant * tvaRate) * sign;
-          return {
-            id: p.id,
-            factureId: p.factureId,
-            factureRef: p.facture.ref,
-            factureType: p.facture.type,
-            client: p.facture.client,
-            datePaiement: p.datePaiement,
-            dateEncaissement: p.dateEncaissement,
-            montantEncaisse: p.montant,
-            htProportionnel,
-            tvaProportionnelle,
-          };
-        });
-        const tvaCollecteeServices = paiementsServicesDetail.reduce((s, p) => s + p.tvaProportionnelle, 0);
-        const htCollecteeServices = paiementsServicesDetail.reduce((s, p) => s + p.htProportionnel, 0);
-
-        // Fournisseurs du mois
-        const fournMois = facturesFournisseurs.filter(f => new Date(f.dateFacture).getMonth() === i);
-        const tvaDeductibleAchats = fournMois.reduce((s, f) => s + f.totalTVA, 0);
-
-        // Charges du mois
-        const chargesMois = charges.filter(c => new Date(c.dateCharge).getMonth() === i);
-        const tvaDeductibleCharges = chargesMois.reduce((s, c) => s + c.montantTVA, 0);
-
-        const tvaCollecteeTotale = tvaCollecteeProduits + tvaCollecteeServices;
-        const tvaDeductibleTotale = tvaDeductibleAchats + tvaDeductibleCharges;
-        const tvaNette = tvaCollecteeTotale - tvaDeductibleTotale;
-
-        return {
-          mois,
-          nomMois: MOIS_NOMS[i],
-          tvaCollectee: {
-            produits: {
-              montantHT: htCollecteeProduits,
-              montantTVA: tvaCollecteeProduits,
-              factures: factProduitsMois,
-            },
-            services: {
-              montantHT: htCollecteeServices,
-              montantTVA: tvaCollecteeServices,
-              paiements: paiementsServicesDetail,
-            },
-            total: {
-              montantHT: htCollecteeProduits + htCollecteeServices,
-              montantTVA: tvaCollecteeTotale,
-            },
-          },
-          tvaDeductible: {
-            achats: {
-              montantHT: fournMois.reduce((s, f) => s + f.totalHT, 0),
-              montantTVA: tvaDeductibleAchats,
-              factures: fournMois,
-            },
-            charges: {
-              montantHT: chargesMois.reduce((s, c) => s + c.montantHT, 0),
-              montantTVA: tvaDeductibleCharges,
-              charges: chargesMois,
-            },
-            total: {
-              montantHT: fournMois.reduce((s, f) => s + f.totalHT, 0) + chargesMois.reduce((s, c) => s + c.montantHT, 0),
-              montantTVA: tvaDeductibleTotale,
-            },
-          },
-          tvaNette,
-          aPayer: tvaNette > 0 ? tvaNette : 0,
-          credit: tvaNette < 0 ? Math.abs(tvaNette) : 0,
-        };
-      });
-
-      const totalAnnuel = moisDetails.reduce((acc, m) => ({
-        tvaCollectee: acc.tvaCollectee + m.tvaCollectee.total.montantTVA,
-        tvaDeductible: acc.tvaDeductible + m.tvaDeductible.total.montantTVA,
-        tvaNette: acc.tvaNette + m.tvaNette,
-        aPayer: acc.aPayer + (m.tvaNette > 0 ? m.tvaNette : 0),
-        credit: acc.credit + (m.tvaNette < 0 ? Math.abs(m.tvaNette) : 0),
-      }), { tvaCollectee: 0, tvaDeductible: 0, tvaNette: 0, aPayer: 0, credit: 0 });
-
-      res.json({ annee: year, moisDetails, totalAnnuel });
+      const { moisDetails, totalAnnuel, creditDebutAnnee } = await calculerG50(year);
+      res.json({ annee: year, moisDetails, totalAnnuel, creditDebutAnnee });
     } catch (error) {
       logger.error({ err: error }, 'Get G50 error');
       return next(new AppError(500, 'Erreur serveur'));
