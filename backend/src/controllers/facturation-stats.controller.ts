@@ -66,7 +66,7 @@ async function calculerG50Brut(year: number) {
   const facturesFournisseurs = await prisma.factureFournisseur.findMany({
     where: {
       dateFacture: { gte: startDate, lte: endDate },
-      statut: { not: 'BROUILLON' },
+      statut: { notIn: ['BROUILLON', 'ANNULEE'] }, // une facture fournisseur annulée ne donne pas droit à déduction
     },
     select: {
       id: true, ref: true,
@@ -185,7 +185,7 @@ async function calculerG50Brut(year: number) {
 async function premiereAnneeTVA(): Promise<number | null> {
   const [f, ff, c] = await Promise.all([
     prisma.facture.findFirst({ where: { statut: { notIn: ['BROUILLON', 'ANNULEE'] } }, orderBy: { dateFacture: 'asc' }, select: { dateFacture: true } }),
-    prisma.factureFournisseur.findFirst({ where: { statut: { not: 'BROUILLON' } }, orderBy: { dateFacture: 'asc' }, select: { dateFacture: true } }),
+    prisma.factureFournisseur.findFirst({ where: { statut: { notIn: ['BROUILLON', 'ANNULEE'] } }, orderBy: { dateFacture: 'asc' }, select: { dateFacture: true } }),
     prisma.charge.findFirst({ where: { statut: { not: 'ANNULEE' } }, orderBy: { dateCharge: 'asc' }, select: { dateCharge: true } }),
   ]);
   const annees = [f?.dateFacture, ff?.dateFacture, c?.dateCharge].filter(Boolean).map((d) => new Date(d as Date).getFullYear());
@@ -258,10 +258,11 @@ export const facturationStatsController = {
       const endDate = new Date(year, 11, 31, 23, 59, 59);
 
       // Factures clients
+      // CA : factures et avoirs émis (les avoirs sont négatifs), hors brouillons et factures annulées
       const facturesClientsStats = await prisma.facture.aggregate({
         where: {
           dateFacture: { gte: startDate, lte: endDate },
-          statut: { not: 'BROUILLON' },
+          statut: { notIn: ['BROUILLON', 'ANNULEE'] },
         },
         _sum: {
           totalHT: true,
@@ -276,7 +277,7 @@ export const facturationStatsController = {
       const facturesFournisseursStats = await prisma.factureFournisseur.aggregate({
         where: {
           dateFacture: { gte: startDate, lte: endDate },
-          statut: { not: 'BROUILLON' },
+          statut: { notIn: ['BROUILLON', 'ANNULEE'] },
         },
         _sum: {
           totalHT: true,
@@ -346,10 +347,11 @@ export const facturationStatsController = {
           decaissements: decaissementsDivers,
           solde: encaissementsDivers - decaissementsDivers,
         },
+        // En HT : la TVA collectée est reversée à l'État, ce n'est ni un produit ni une charge
         resume: {
-          totalVentes: facturesClientsStats._sum?.totalTTC || 0,
-          totalAchats: (facturesFournisseursStats._sum?.totalTTC || 0) + (chargesStats._sum?.montantTTC || 0),
-          resultatBrut: (facturesClientsStats._sum?.totalTTC || 0) - (facturesFournisseursStats._sum?.totalTTC || 0) - (chargesStats._sum?.montantTTC || 0),
+          totalVentes: facturesClientsStats._sum?.totalHT || 0,
+          totalAchats: (facturesFournisseursStats._sum?.totalHT || 0) + (chargesStats._sum?.montantHT || 0),
+          resultatBrut: (facturesClientsStats._sum?.totalHT || 0) - (facturesFournisseursStats._sum?.totalHT || 0) - (chargesStats._sum?.montantHT || 0),
         },
       };
 
@@ -426,13 +428,13 @@ export const facturationStatsController = {
       const whereVentes: any = {
         facture: {
           dateFacture: { gte: startDate, lte: endDate },
-          statut: { not: 'BROUILLON' },
+          statut: { notIn: ['BROUILLON', 'ANNULEE'] },
         },
       };
       const whereAchats: any = {
         factureFournisseur: {
           dateFacture: { gte: startDate, lte: endDate },
-          statut: { not: 'BROUILLON' },
+          statut: { notIn: ['BROUILLON', 'ANNULEE'] },
         },
       };
 
@@ -753,7 +755,7 @@ export const facturationStatsController = {
           const end = new Date(year, m + 1, 0, 23, 59, 59);
           const [ca, enc] = await Promise.all([
             prisma.facture.aggregate({
-              where: { dateFacture: { gte: start, lte: end }, statut: { not: 'BROUILLON' } },
+              where: { dateFacture: { gte: start, lte: end }, statut: { notIn: ['BROUILLON', 'ANNULEE'] } },
               _sum: { totalHT: true, totalTTC: true },
             }),
             prisma.paiement.aggregate({
@@ -787,10 +789,10 @@ export const facturationStatsController = {
 
       const grouped = await prisma.facture.groupBy({
         by: ['clientId'],
-        where: { dateFacture: { gte: start, lte: end }, statut: { not: 'BROUILLON' } },
-        _sum: { totalHT: true, totalTTC: true, totalPaye: true },
+        where: { dateFacture: { gte: start, lte: end }, statut: { notIn: ['BROUILLON', 'ANNULEE'] } },
+        _sum: { totalHT: true, totalTTC: true, totalPaye: true, totalAvoirs: true },
         _count: true,
-        orderBy: { _sum: { totalTTC: 'desc' } },
+        orderBy: { _sum: { totalHT: 'desc' } }, // classement sur le CA hors taxes
         take: parseInt(lim as string) || 8,
       });
 
@@ -807,12 +809,13 @@ export const facturationStatsController = {
         totalTTC: g._sum.totalTTC || 0,
         totalPaye: g._sum.totalPaye || 0,
         nbFactures: g._count,
+        // Encaissé / dû (le TTC inclut déjà les avoirs négatifs du client)
         tauxRecouvrement: (g._sum.totalTTC || 0) > 0
-          ? Math.round(((g._sum.totalPaye || 0) / (g._sum.totalTTC || 0)) * 100)
+          ? Math.min(100, Math.round(((g._sum.totalPaye || 0) / (g._sum.totalTTC || 0)) * 100))
           : 0,
       }));
 
-      const totalCA = topClients.reduce((s, c) => s + c.totalTTC, 0);
+      const totalCA = topClients.reduce((s, c) => s + c.totalHT, 0); // CA HT
       res.json({ annee: year, topClients, totalCA });
     } catch (error) {
       logger.error({ err: error }, 'Get top clients error');

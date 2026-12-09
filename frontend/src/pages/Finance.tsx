@@ -246,7 +246,7 @@ export function FinancePage() {
   // ── Bar chart data (CA vs encaissements par mois) ──
   const chartData = mensuelMois.map((m: any) => {
     const enc = evolutionMensuelle.find((e: any) => e.mois === m.mois);
-    return { label: m.label, a: m.caTTC, b: enc?.encaissements ?? 0, aColor: 'bg-green-500', bColor: 'bg-blue-200' };
+    return { label: m.label, a: m.caHT, b: enc?.encaissements ?? 0, aColor: 'bg-green-500', bColor: 'bg-blue-200' };
   });
 
   return (
@@ -291,11 +291,11 @@ export function FinancePage() {
               </div>
             ) : (
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-                <KpiCard title="CA TTC" value={fmt(caTotal)} sub={`${fmt(caHT)} HT`} icon={TrendingUp} color="green" />
+                <KpiCard title="CA HT" value={fmt(caHT)} sub={`${fmt(caTotal)} TTC`} icon={TrendingUp} color="green" />
                 <KpiCard
                   title="Résultat brut"
                   value={fmt(resultatBrut)}
-                  sub="CA − Achats − Charges"
+                  sub="CA HT − Achats HT − Charges HT"
                   icon={resultatBrut >= 0 ? TrendingUp : TrendingDown}
                   color={resultatBrut >= 0 ? 'green' : 'red'}
                 />
@@ -333,10 +333,10 @@ export function FinancePage() {
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <h3 className="font-bold text-gray-900">Évolution mensuelle</h3>
-                    <p className="text-xs text-gray-400 mt-0.5">CA facturé (vert) vs Encaissements (bleu) — {selectedYear}</p>
+                    <p className="text-xs text-gray-400 mt-0.5">CA HT facturé (vert) vs encaissements TTC reçus en banque (bleu) — {selectedYear}</p>
                   </div>
                   <div className="flex items-center gap-4 text-xs">
-                    <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-500 inline-block" />CA TTC</span>
+                    <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-green-500 inline-block" />CA HT</span>
                     <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-blue-200 inline-block" />Encaissé</span>
                   </div>
                 </div>
@@ -404,14 +404,14 @@ export function FinancePage() {
                     <Users className="h-4 w-4 text-blue-500" />
                     <span className="font-bold text-gray-800">Top clients</span>
                   </div>
-                  <span className="text-xs text-gray-400">par CA TTC — {selectedYear}</span>
+                  <span className="text-xs text-gray-400">par CA HT — {selectedYear}</span>
                 </div>
                 {topClients.length === 0 ? (
                   <div className="p-8 text-center text-sm text-gray-400">Aucune donnée</div>
                 ) : (
                   <div className="p-3 space-y-2">
                     {topClients.map((c: any, i: number) => {
-                      const pct = topClientsData?.totalCA > 0 ? (c.totalTTC / topClientsData.totalCA) * 100 : 0;
+                      const pct = topClientsData?.totalCA > 0 ? (c.totalHT / topClientsData.totalCA) * 100 : 0;
                       return (
                         <div key={c.client.id} className="flex items-center gap-3 p-2 rounded-lg hover:bg-gray-50 transition-colors">
                           <span className="w-5 text-xs font-black text-gray-300 text-center">{i + 1}</span>
@@ -421,7 +421,7 @@ export function FinancePage() {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between mb-1">
                               <span className="text-sm font-semibold text-gray-900 truncate">{c.client.nomEntreprise}</span>
-                              <span className="text-sm font-bold text-gray-900 flex-shrink-0 ml-2">{fmt(c.totalTTC)}</span>
+                              <span className="text-sm font-bold text-gray-900 flex-shrink-0 ml-2">{fmt(c.totalHT)}</span>
                             </div>
                             <div className="flex items-center gap-2">
                               <div className="flex-1 h-1 bg-gray-100 rounded-full overflow-hidden">
