@@ -740,8 +740,9 @@ export const facturationStatsController = {
 
         // Factures produits du mois (AVOIR = signe négatif)
         const factProduitsMois = facturesProduits.filter(f => new Date(f.dateFacture).getMonth() === i);
-        const tvaCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -f.totalTVA : f.totalTVA), 0);
-        const htCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -f.totalHT : f.totalHT), 0);
+        // Avoirs : toujours en déduction, que leur total soit stocké négatif (cas normal) ou positif
+        const tvaCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -Math.abs(f.totalTVA) : f.totalTVA), 0);
+        const htCollecteeProduits = factProduitsMois.reduce((sum, f) => sum + (f.type === 'AVOIR' ? -Math.abs(f.totalHT) : f.totalHT), 0);
 
         // Paiements services du mois
         const paiServMois = paiementsServices.filter(p => {

@@ -85,8 +85,14 @@ function computeTotals(
   remiseGlobalMontant?: number | null,
   sign: number = 1,
 ) {
-  const totalHTBrut = lignes.reduce((sum, l) => sum + l.totalHT, 0) * sign;
-  const totalTVABrut = lignes.reduce((sum, l) => sum + l.totalTVA, 0) * sign;
+  const totalHTSigne = lignes.reduce((sum, l) => sum + l.totalHT, 0) * sign;
+  const totalTVASigne = lignes.reduce((sum, l) => sum + l.totalTVA, 0) * sign;
+
+  // Un avoir a des lignes négatives : on calcule la remise sur les montants absolus,
+  // puis on remet le signe (avant, tout total négatif était ramené à 0).
+  const sens = totalHTSigne < 0 ? -1 : 1;
+  const totalHTBrut = Math.abs(totalHTSigne);
+  const totalTVABrut = Math.abs(totalTVASigne);
 
   let remise = 0;
   if (remiseGlobalMontant && remiseGlobalMontant > 0) {
@@ -100,7 +106,7 @@ function computeTotals(
   const totalTVA = totalTVABrut * ratio;
   const totalTTC = totalHT + totalTVA;
 
-  return { totalHT, totalTVA, totalTTC };
+  return { totalHT: sens * totalHT, totalTVA: sens * totalTVA, totalTTC: sens * totalTTC };
 }
 
 async function buildLignes(
