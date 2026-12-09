@@ -562,6 +562,32 @@ function drawLabeledFields(
   return curY;
 }
 
+/** Hauteur occupée par drawLabeledFields, sans rien dessiner (même calcul). */
+function measureLabeledFields(
+  doc: PDFKit.PDFDocument,
+  fields: Array<{ label: string; value?: string | null }>,
+  width: number,
+  fontSize = 8,
+  lineHeight = 11
+): number {
+  let h = 0;
+  doc.font('Helvetica').fontSize(fontSize);
+  for (const f of fields) {
+    if (!f.value) continue;
+    h += Math.max(lineHeight, doc.heightOfString(`${f.label} : ${f.value}`, { width, lineGap: 1 }) + 2);
+  }
+  return h;
+}
+
+/**
+ * Hauteur des cadres Émetteur / Adressé à : s'adapte au nombre de champs renseignés
+ * (BP, capital, téléphone, compte sur deux lignes…) pour que rien ne déborde du cadre.
+ * Les champs de l'émetteur commencent 53 pt sous le haut du cadre ; 10 pt de marge en bas.
+ */
+function partiesBoxHeight(doc: PDFKit.PDFDocument, emitterWidth: number): number {
+  return Math.max(165, Math.ceil(53 + measureLabeledFields(doc, emitterFields(), emitterWidth) + 10));
+}
+
 function buildCompteLabel(): string {
   return COMPANY_INFO.banque ? `Compte ${COMPANY_INFO.banque}` : 'Compte';
 }
@@ -615,7 +641,7 @@ function drawInvoiceParties(doc: PDFKit.PDFDocument, facture: FactureDocument, s
   const leftW = 230;
   const rightW = doc.page.width - margin * 2 - leftW - 20;
   const rightX = margin + leftW + 20;
-  const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
+  const boxH = partiesBoxHeight(doc, leftW - 16); // s'adapte aux champs renseignés
 
   doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
   doc.rect(rightX, y, rightW, boxH).lineWidth(1).strokeColor('#6b7280').stroke();
@@ -837,7 +863,7 @@ function drawDevisParties(doc: PDFKit.PDFDocument, devis: DocumentBase, startY: 
   const leftW = 230;
   const rightW = doc.page.width - margin * 2 - leftW - 20;
   const rightX = margin + leftW + 20;
-  const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
+  const boxH = partiesBoxHeight(doc, leftW - 16); // s'adapte aux champs renseignés
 
   // Box Émetteur (fond gris)
   doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
@@ -891,7 +917,7 @@ function drawFournisseurParties(doc: PDFKit.PDFDocument, fournisseur: Fournisseu
   const leftW = 230;
   const rightW = doc.page.width - margin * 2 - leftW - 20;
   const rightX = margin + leftW + 20;
-  const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
+  const boxH = partiesBoxHeight(doc, leftW - 16); // s'adapte aux champs renseignés
 
   // Box Émetteur (fond gris)
   doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
@@ -1650,7 +1676,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       const leftW = 230;
       const rightW = tableW - leftW - 20;
       const rightX = margin + leftW + 20;
-      const boxH = 180; // 10 champs possibles côté émetteur (dont BP, capital, téléphone)
+      const boxH = partiesBoxHeight(doc, leftW - 16); // s'adapte aux champs renseignés
 
       doc.rect(margin, y, leftW, boxH).fillColor('#e5e7eb').fill();
       doc.rect(rightX, y, rightW, boxH).lineWidth(1).strokeColor('#6b7280').stroke();
