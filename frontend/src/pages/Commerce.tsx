@@ -211,6 +211,11 @@ function LignesForm({
                   ))}
                 </SelectContent>
               </Select>
+              {typeDocument === 'PRODUIT' && !ligne.produitServiceId && (ligne.libelle || '').trim() !== '' && (
+                <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                  Saisie libre : cette ligne ne sortira pas du stock. Choisissez le produit dans la liste pour que le stock soit mis à jour.
+                </p>
+              )}
             </div>
 
             <div className="space-y-1">

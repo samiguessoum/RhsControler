@@ -1387,13 +1387,15 @@ export const commerceController = {
 
         // Correction d'une facture validée dont les lignes changent : on remet en stock ce qui a
         // réellement été sorti pour cette facture, puis on sort les quantités des nouvelles lignes.
-        // Une facture qui n'avait aucun effet sur le stock n'en a toujours pas.
+        // C'est le cas pour une vente de produits, ou pour toute facture qui avait déjà sorti du stock
+        // (ex. une ligne tapée à la main puis reliée au bon produit du catalogue).
         if (isCorrectionApresValidation && lignesData && existing.type === 'FACTURE' && req.user?.id) {
           const reprise = await stockService.reverseNetFactureMouvements(existing.id, req.user.id, tx);
           if (reprise.errors.length > 0) {
             throw new AppError(400, `Correction du stock impossible : ${reprise.errors.join(', ')}`);
           }
-          if (reprise.hadMovements) {
+          const typeDocumentFinal = data.typeDocument !== undefined ? data.typeDocument : existing.typeDocument;
+          if (reprise.hadMovements || typeDocumentFinal === 'PRODUIT') {
             const stockResult = await stockService.processFactureValidation(updatedFacture.id, updatedFacture.lignes, req.user.id, undefined, tx);
             if (!stockResult.success) {
               throw new AppError(400, `Stock insuffisant : ${stockResult.errors.join(', ')}`);
