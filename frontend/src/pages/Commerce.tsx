@@ -767,6 +767,7 @@ function DevisDetailDialog({
   onDownloadPdf,
   onSendEmail,
   canManage,
+  canEditValidated = false,
   canDelete,
   isValidating,
   isConverting,
@@ -781,6 +782,7 @@ function DevisDetailDialog({
   onDownloadPdf: () => void;
   onSendEmail: () => void;
   canManage: boolean;
+  canEditValidated?: boolean;
   canDelete: boolean;
   isValidating: boolean;
   isConverting: boolean;
@@ -1091,7 +1093,7 @@ function DevisDetailDialog({
                     Supprimer
                   </Button>
                 )}
-                {canManage && isBrouillon && (
+                {canManage && (isBrouillon || (canEditValidated && devis.statut !== 'ANNULE')) && (
                   <Button
                     variant="outline"
                     onClick={onEdit}
@@ -1283,6 +1285,7 @@ function CommandeDetailDialog({
   onDownloadPdf,
   onSendEmail,
   canManage,
+  canEditValidated = false,
   canDelete,
   isValidating,
   isConverting,
@@ -1298,6 +1301,7 @@ function CommandeDetailDialog({
   onDownloadPdf: () => void;
   onSendEmail: () => void;
   canManage: boolean;
+  canEditValidated?: boolean;
   canDelete: boolean;
   isValidating: boolean;
   isConverting: boolean;
@@ -1702,7 +1706,7 @@ function CommandeDetailDialog({
                     Supprimer
                   </Button>
                 )}
-                {canManage && isBrouillon && (
+                {canManage && (isBrouillon || (canEditValidated && commande.statut !== 'ANNULEE')) && (
                   <Button
                     variant="outline"
                     onClick={onEdit}
@@ -2036,12 +2040,14 @@ function FactureDetailDialog({
   onEdit,
   onDelete,
   onDownloadPdf,
+  onDownloadDuplicata,
   onSendEmail,
   onPayment,
   onRelance,
   onChequeAction,
   onCreateAvoir,
   canManage,
+  canEditValidated = false,
   canDelete,
   isValidating,
 }: {
@@ -2052,12 +2058,14 @@ function FactureDetailDialog({
   onEdit: () => void;
   onDelete: () => void;
   onDownloadPdf: () => void;
+  onDownloadDuplicata: () => void;
   onSendEmail: () => void;
   onPayment: () => void;
   onRelance: () => void;
   onChequeAction: (paiementId: string, newStatut: 'DEPOSE' | 'ENCAISSE' | 'REJETE', label: string) => void;
   onCreateAvoir: () => void;
   canManage: boolean;
+  canEditValidated?: boolean;
   canDelete: boolean;
   isValidating: boolean;
 }) {
@@ -2137,6 +2145,12 @@ function FactureDetailDialog({
                   </Badge>
                 )}
                 <span className="font-semibold text-lg">{facture.ref}</span>
+                {isAvoir && facture.factureOrigine && (
+                  <span className="text-sm text-muted-foreground">sur facture {facture.factureOrigine.ref}</span>
+                )}
+                {!isAvoir && facture.avoirs && facture.avoirs.length > 0 && (
+                  <span className="text-sm text-muted-foreground">avoir(s) : {facture.avoirs.map((a: { ref: string }) => a.ref).join(', ')}</span>
+                )}
                 {isBrouillon ? (
                   <span className="text-xs text-slate-500 italic">(non comptabilisé)</span>
                 ) : (
@@ -2583,7 +2597,7 @@ function FactureDetailDialog({
                     Supprimer
                   </Button>
                 )}
-                {canManage && isBrouillon && (
+                {canManage && (isBrouillon || (canEditValidated && facture.statut !== 'ANNULEE')) && (
                   <Button
                     variant="outline"
                     onClick={onEdit}
@@ -2610,6 +2624,12 @@ function FactureDetailDialog({
                 <FileDown className="h-4 w-4 mr-2" />
                 {isAvoir ? 'Avoir' : 'Facture'}
               </Button>
+              {!isBrouillon && (
+                <Button variant="outline" onClick={onDownloadDuplicata}>
+                  <FileDown className="h-4 w-4 mr-2" />
+                  Duplicata
+                </Button>
+              )}
               <Button variant="outline" onClick={onSendEmail}>
                 <Mail className="h-4 w-4 mr-2" />
                 Envoyer
@@ -2774,6 +2794,10 @@ export function CommercePage() {
   const navigate = useNavigate();
   const { canDo } = useAuthStore();
   const canManage = canDo('manageCommerce');
+  // Admins : modification des devis / BC / BL / factures déjà validés
+  const canEditValidated = canDo('editValidatedCommerce');
+  const canEditDoc = (statut: string, statutsAnnules: string[]) =>
+    canManage && (statut === 'BROUILLON' || (canEditValidated && !statutsAnnules.includes(statut)));
 
   // Search states
   const [searchDevis, setSearchDevis] = useState('');
@@ -2820,6 +2844,7 @@ export function CommercePage() {
   const [viewingBL, setViewingBL] = useState<BonLivraison | null>(null);
   const [viewingBLProgression, setViewingBLProgression] = useState<import('../types').CommandeProgressionLivraison | null>(null);
   const [showBLDialog, setShowBLDialog] = useState(false);
+  const [editingBLId, setEditingBLId] = useState<string | null>(null);
   const [blFromCommandeId, setBLFromCommandeId] = useState<string | null>(null);
   const [blProgression, setBLProgression] = useState<import('../types').CommandeProgressionLivraison | null>(null);
   const [blForm, setBLForm] = useState<CreateBonLivraisonInput>({ clientId: '', lignes: [] });
@@ -3057,6 +3082,7 @@ export function CommercePage() {
     typeDocument: 'PRODUIT',
     lignes: [{ ...EMPTY_LINE }],
   });
+  const [avoirOrigineRef, setAvoirOrigineRef] = useState<string | null>(null);
   const [factureForm, setFactureForm] = useState<CreateFactureInput>({
     clientId: '',
     siteId: undefined,
@@ -3457,6 +3483,55 @@ export function CommercePage() {
     onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la création'),
   });
 
+  const updateBLMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: CreateBonLivraisonInput }) => commerceApi.updateBonLivraison(id, payload),
+    onSuccess: () => {
+      toast.success('Bon de livraison modifié');
+      queryClient.invalidateQueries({ queryKey: ['commerce', 'bons-livraison'] });
+      queryClient.invalidateQueries({ queryKey: ['commerce', 'commandes'] });
+      setShowBLDialog(false);
+      setEditingBLId(null);
+      setBLForm({ clientId: '', lignes: [] });
+    },
+    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la modification'),
+  });
+
+  // Ouvre le formulaire du BL en modification (brouillon, ou BL validé pour un admin)
+  const openEditBL = async (id: string) => {
+    try {
+      const full = await commerceApi.getBonLivraison(id);
+      setBLFromCommandeId(null);
+      setBLProgression(null);
+      setEditingBLId(full.id);
+      setBLForm({
+        clientId: full.clientId,
+        commandeId: full.commandeId,
+        siteId: full.siteId,
+        adresseLivraisonId: full.adresseLivraisonId,
+        dateBonLivraison: full.dateBonLivraison?.split('T')[0],
+        notes: full.notes || '',
+        devise: full.devise,
+        lignes: (full.lignes || []).map((l, i) => ({
+          commandeLigneId: l.commandeLigneId,
+          produitServiceId: l.produitServiceId,
+          libelle: l.libelle,
+          description: l.description,
+          quantiteCommandee: l.quantiteCommandee,
+          quantiteLivree: l.quantiteLivree,
+          unite: l.unite,
+          prixUnitaireHT: l.prixUnitaireHT,
+          tauxTVA: l.tauxTVA,
+          remisePct: l.remisePct,
+          ordre: l.ordre ?? i,
+        })),
+      });
+      setViewingBL(null);
+      setShowBLDialog(true);
+    } catch {
+      toast.error('Erreur lors du chargement du bon de livraison');
+    }
+  };
+
   const openBLDetail = async (id: string) => {
     try {
       const full = await commerceApi.getBonLivraison(id);
@@ -3835,7 +3910,7 @@ export function CommercePage() {
                                   <FileDown className="h-4 w-4" />
                                 </Button>
                               </Tooltip>
-                              {canManage && d.statut === 'BROUILLON' && (
+                              {canEditDoc(d.statut, ['ANNULE']) && (
                                 <Tooltip content="Modifier le devis">
                                   <Button
                                     variant="ghost"
@@ -4129,7 +4204,7 @@ export function CommercePage() {
                                   <FileDown className="h-4 w-4" />
                                 </Button>
                               </Tooltip>
-                              {canManage && c.statut === 'BROUILLON' && (
+                              {canEditDoc(c.statut, ['ANNULEE']) && (
                                 <Tooltip content="Modifier la commande">
                                   <Button
                                     variant="ghost"
@@ -4406,6 +4481,13 @@ export function CommercePage() {
                                 <Tooltip content="Télécharger PDF">
                                   <Button variant="ghost" size="sm" onClick={() => commerceApi.downloadBonLivraisonPdf(bl.id).catch(() => toast.error('Erreur'))}><FileDown className="h-4 w-4" /></Button>
                                 </Tooltip>
+                                {canEditDoc(bl.statut, ['ANNULE']) && (
+                                  <Tooltip content="Modifier">
+                                    <Button variant="ghost" size="sm" className="text-blue-600 hover:text-blue-700 hover:bg-blue-50" onClick={() => openEditBL(bl.id)}>
+                                      <Pencil className="h-4 w-4" />
+                                    </Button>
+                                  </Tooltip>
+                                )}
                                 {canManage && bl.statut === 'BROUILLON' && (
                                   <Tooltip content="Confirmer">
                                     <Button variant="ghost" size="sm" className="text-blue-600 hover:text-blue-700 hover:bg-blue-50" onClick={() => validerBLMutation.mutate(bl.id)}>
@@ -4627,7 +4709,7 @@ export function CommercePage() {
                                   <FileDown className="h-4 w-4" />
                                 </Button>
                               </Tooltip>
-                              {canManage && f.statut === 'BROUILLON' && (
+                              {canEditDoc(f.statut, ['ANNULEE']) && (
                                 <Tooltip content="Modifier la facture">
                                   <Button
                                     variant="ghost"
@@ -4933,6 +5015,11 @@ export function CommercePage() {
                   <Button size="sm" variant="outline" onClick={() => commerceApi.downloadBonLivraisonPdf(viewingBL.id).catch(() => toast.error('Erreur'))}>
                     <FileDown className="h-4 w-4 mr-1" />PDF
                   </Button>
+                  {canEditDoc(viewingBL.statut, ['ANNULE']) && (
+                    <Button size="sm" variant="outline" onClick={() => openEditBL(viewingBL.id)}>
+                      <Pencil className="h-4 w-4 mr-1" />Modifier
+                    </Button>
+                  )}
                   {canManage && viewingBL.statut === 'BROUILLON' && (
                     <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white" onClick={() => validerBLMutation.mutate(viewingBL.id)}>
                       <CheckCircle2 className="h-4 w-4 mr-1" />Confirmer
@@ -4964,18 +5051,18 @@ export function CommercePage() {
       {/* ── Dialog création BL ───────────────────────────────────────────────── */}
       <Dialog open={showBLDialog} onOpenChange={(open) => {
         setShowBLDialog(open);
-        if (!open) { setBLForm({ clientId: '', lignes: [] }); setBLFromCommandeId(null); setBLProgression(null); }
+        if (!open) { setBLForm({ clientId: '', lignes: [] }); setBLFromCommandeId(null); setBLProgression(null); setEditingBLId(null); }
       }}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Truck className="h-5 w-5 text-green-600" />
-              Nouveau bon de livraison
+              {editingBLId ? 'Modifier le bon de livraison' : 'Nouveau bon de livraison'}
               {blFromCommandeId && <span className="text-xs font-normal text-gray-500 ml-2">depuis commande</span>}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
-            {!blFromCommandeId && (
+            {!blFromCommandeId && !editingBLId && (
               <div>
                 <Label>Client *</Label>
                 <Select value={blForm.clientId} onValueChange={(v) => setBLForm({ ...blForm, clientId: v })}>
@@ -5074,10 +5161,14 @@ export function CommercePage() {
             <Button variant="outline" onClick={() => setShowBLDialog(false)}>Annuler</Button>
             <Button
               className="bg-green-600 hover:bg-green-700 text-white"
-              disabled={!blForm.clientId || blForm.lignes.length === 0 || createBLMutation.isPending}
-              onClick={() => createBLMutation.mutate(blForm)}
+              disabled={!blForm.clientId || blForm.lignes.length === 0 || createBLMutation.isPending || updateBLMutation.isPending}
+              onClick={() => editingBLId
+                ? updateBLMutation.mutate({ id: editingBLId, payload: blForm })
+                : createBLMutation.mutate(blForm)}
             >
-              {createBLMutation.isPending ? 'Création...' : 'Créer le BL'}
+              {editingBLId
+                ? (updateBLMutation.isPending ? 'Enregistrement...' : 'Enregistrer')
+                : (createBLMutation.isPending ? 'Création...' : 'Créer le BL')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -5098,7 +5189,7 @@ export function CommercePage() {
             <DialogTitle>{editingDevisId ? 'Modifier le devis' : 'Créer un devis'}</DialogTitle>
             <DialogDescription>
               {editingDevisId
-                ? 'Modifiez les informations du devis en brouillon.'
+                ? 'Modifiez les informations du devis. Le numéro est conservé.'
                 : 'Remplissez les informations pour créer un nouveau devis client.'}
             </DialogDescription>
           </DialogHeader>
@@ -5323,7 +5414,7 @@ export function CommercePage() {
             <DialogTitle>{editingCommandeId ? 'Modifier la commande' : 'Créer une commande'}</DialogTitle>
             <DialogDescription>
               {editingCommandeId
-                ? 'Modifiez les informations de la commande en brouillon.'
+                ? 'Modifiez les informations de la commande. Le numéro est conservé.'
                 : 'Remplissez les informations pour créer une nouvelle commande client.'}
             </DialogDescription>
           </DialogHeader>
@@ -5530,9 +5621,9 @@ export function CommercePage() {
             </DialogTitle>
             <DialogDescription>
               {editingFactureId
-                ? 'Modifiez les informations de la facture en brouillon.'
+                ? 'Modifiez les informations de la facture. Le numéro est conservé ; si elle est validée, le stock et l\'état de paiement sont recalculés.'
                 : factureForm.type === 'AVOIR'
-                  ? 'Vérifiez et ajustez les lignes de l\'avoir avant de le valider.'
+                  ? `${factureForm.factureOrigineId && avoirOrigineRef ? `Avoir sur facture ${avoirOrigineRef}. ` : ''}Vérifiez et ajustez les lignes de l'avoir avant de le valider.`
                   : 'Remplissez les informations pour créer une nouvelle facture client.'}
             </DialogDescription>
           </DialogHeader>
@@ -5764,6 +5855,7 @@ export function CommercePage() {
         devis={viewingDocument?.type === 'devis' ? viewingDocument.document : null}
         onClose={() => setViewingDocument(null)}
         canManage={canManage}
+        canEditValidated={canEditValidated}
         canDelete={viewingDocument?.type === 'devis' ? canDeleteDevis(viewingDocument.document.id) : false}
         onValidate={() => {
           if (viewingDocument?.type === 'devis') {
@@ -5836,6 +5928,7 @@ export function CommercePage() {
         commande={viewingDocument?.type === 'commande' ? viewingDocument.document : null}
         onClose={() => setViewingDocument(null)}
         canManage={canManage}
+        canEditValidated={canEditValidated}
         canDelete={viewingDocument?.type === 'commande' ? canDeleteCommande(viewingDocument.document.id) : false}
         onValidate={() => {
           if (viewingDocument?.type === 'commande') {
@@ -5918,6 +6011,7 @@ export function CommercePage() {
         facture={viewingDocument?.type === 'facture' ? viewingDocument.document : null}
         onClose={() => setViewingDocument(null)}
         canManage={canManage}
+        canEditValidated={canEditValidated}
         canDelete={
           viewingDocument?.type === 'facture'
             ? (viewingDocument.document.statut === 'BROUILLON' || viewingDocument.document.statut === 'VALIDEE')
@@ -5981,6 +6075,11 @@ export function CommercePage() {
             commerceApi.downloadFacturePdf(viewingDocument.document.id).catch(() => toast.error('Erreur téléchargement'));
           }
         }}
+        onDownloadDuplicata={() => {
+          if (viewingDocument?.type === 'facture') {
+            commerceApi.downloadFacturePdf(viewingDocument.document.id, { duplicata: true }).catch(() => toast.error('Erreur téléchargement'));
+          }
+        }}
         onSendEmail={() => {
           if (viewingDocument?.type === 'facture') {
             setEmailModal({ open: true, type: 'facture', document: viewingDocument.document });
@@ -6012,6 +6111,7 @@ export function CommercePage() {
           try {
             const fullFacture = await commerceApi.getFacture(viewingDocument.document.id);
             setEditingFactureId(null);
+            setAvoirOrigineRef(fullFacture.ref);
             setFactureForm({
               clientId: fullFacture.clientId,
               siteId: fullFacture.siteId || undefined,
@@ -6019,7 +6119,8 @@ export function CommercePage() {
               type: 'AVOIR',
               dateFacture: new Date().toISOString().split('T')[0],
               delaiPaiementJours: fullFacture.delaiPaiementJours ?? 45,
-              notes: `Avoir sur facture ${fullFacture.ref}`,
+              factureOrigineId: fullFacture.id,
+              notes: '',
               conditions: fullFacture.conditions || '',
               remiseGlobalPct: fullFacture.remiseGlobalPct || 0,
               remiseGlobalMontant: fullFacture.remiseGlobalMontant || 0,

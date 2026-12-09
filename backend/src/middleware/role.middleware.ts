@@ -98,6 +98,8 @@ export const permissions = {
 
   // ── Commerce ──
   manageCommerce: [Role.SUPER_ADMIN, Role.DIRECTION, Role.COORDINATEUR],
+  // Modifier un devis / BC / BL / facture déjà validé : admins uniquement
+  editValidatedCommerce: [Role.SUPER_ADMIN],
 
   // ── Facturation ──
   // COORDINATEUR peut créer/gérer des factures mais pas voir le dashboard finance
@@ -106,6 +108,10 @@ export const permissions = {
   viewFacturation:   [Role.SUPER_ADMIN, Role.DIRECTION],
   viewDashboardFinance: [Role.SUPER_ADMIN, Role.DIRECTION],
 } as const;
+
+export function userCan(role: Role | undefined, action: keyof typeof permissions): boolean {
+  return !!role && (permissions[action] as readonly Role[]).includes(role);
+}
 
 export function canDo(action: keyof typeof permissions) {
   return requireRole(...(permissions[action] as unknown as Role[]));

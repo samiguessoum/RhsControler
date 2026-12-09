@@ -255,6 +255,8 @@ export function ClientsPage() {
             siegeNIF: (formData.get('siegeNIF') as string) || undefined,
             siegeAI: (formData.get('siegeAI') as string) || undefined,
             siegeNIS: (formData.get('siegeNIS') as string) || undefined,
+            siegeNIN: (formData.get('siegeNIN') as string) || undefined,
+            siegeBP: (formData.get('siegeBP') as string) || undefined,
             siegeTIN: (formData.get('siegeTIN') as string) || undefined,
             siegeContacts: filteredContacts.length ? filteredContacts : [],
             sites: filteredSites,
@@ -398,6 +400,22 @@ export function ClientsPage() {
               id="siegeNIS"
               name="siegeNIS"
               defaultValue={client?.siegeNIS}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="siegeNIN">NIN</Label>
+            <Input
+              id="siegeNIN"
+              name="siegeNIN"
+              defaultValue={client?.siegeNIN}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="siegeBP">BP</Label>
+            <Input
+              id="siegeBP"
+              name="siegeBP"
+              defaultValue={client?.siegeBP}
             />
           </div>
           <div className="space-y-2">
@@ -773,6 +791,12 @@ export function ClientsPage() {
                     )}
                     {selectedClient.siegeNIS && (
                       <div><span className="text-muted-foreground">NIS:</span> {selectedClient.siegeNIS}</div>
+                    )}
+                    {selectedClient.siegeNIN && (
+                      <div><span className="text-muted-foreground">NIN:</span> {selectedClient.siegeNIN}</div>
+                    )}
+                    {selectedClient.siegeBP && (
+                      <div><span className="text-muted-foreground">BP:</span> {selectedClient.siegeBP}</div>
                     )}
                     {selectedClient.siegeTIN && (
                       <div><span className="text-muted-foreground">TIN:</span> {selectedClient.siegeTIN}</div>

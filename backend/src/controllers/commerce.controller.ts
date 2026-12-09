@@ -7,6 +7,7 @@ import { facturationEvents } from '../services/events.service.js';
 import { stockService } from '../services/stock.service.js';
 import logger from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
+import { userCan } from '../middleware/role.middleware.js';
 import { construireEnTeteFacture } from '../utils/bc.utils.js';
 
 
@@ -179,6 +180,27 @@ async function buildLignes(
       fichesTechniques: fichesTechniques.length > 0 ? fichesTechniques : undefined,
     };
   });
+}
+
+// Modification d'un document déjà validé : réservée aux admins (un simple changement de statut reste libre).
+// Retourne un message d'erreur, ou null si la modification est autorisée.
+function refusModificationValide(
+  req: AuthRequest,
+  statut: string,
+  data: Record<string, unknown>,
+  statutsAnnules: string[],
+  libelle: string,
+): { status: number; message: string } | null {
+  if (statut === 'BROUILLON') return null;
+  const champs = Object.keys(data).filter((k) => data[k] !== undefined);
+  if (champs.every((k) => k === 'statut')) return null;
+  if (statutsAnnules.includes(statut)) {
+    return { status: 400, message: `Un(e) ${libelle} annulé(e) ne peut pas être modifié(e)` };
+  }
+  if (!userCan(req.user?.role, 'editValidatedCommerce')) {
+    return { status: 403, message: `Seul un administrateur peut modifier un(e) ${libelle} validé(e)` };
+  }
+  return null;
 }
 
 async function updateFacturePaiementStatus(factureId: string, tx?: any) {
@@ -399,6 +421,8 @@ export const commerceController = {
       if (!existing) {
         return res.status(404).json({ error: 'Devis non trouvé' });
       }
+      const refus = refusModificationValide(req, existing.statut, data, ['ANNULE'], 'devis');
+      if (refus) return next(new AppError(refus.status, refus.message));
 
       let lignesData = undefined;
       let totals = undefined;
@@ -788,6 +812,8 @@ export const commerceController = {
       if (!existing) {
         return res.status(404).json({ error: 'Commande non trouvée' });
       }
+      const refus = refusModificationValide(req, existing.statut, data, ['ANNULEE'], 'bon de commande');
+      if (refus) return next(new AppError(refus.status, refus.message));
 
       let lignesData = undefined;
       let totals = undefined;
@@ -1041,6 +1067,8 @@ export const commerceController = {
       const facture = await prisma.facture.findUnique({
         where: { id },
         include: {
+          factureOrigine: { select: { id: true, ref: true } },
+          avoirs: { select: { id: true, ref: true, statut: true } },
           client: {
             select: {
               id: true,
@@ -1114,6 +1142,18 @@ export const commerceController = {
       const dateFacture = parseDate(data.dateFacture) ?? new Date();
       const factureType = data.type ?? 'FACTURE';
       const sign = factureType === 'AVOIR' ? -1 : 1;
+
+      // Avoir : la facture d'origine doit exister, être une facture ou un acompte (pas un avoir) du même client
+      if (factureType === 'AVOIR' && data.factureOrigineId) {
+        const origine = await prisma.facture.findUnique({
+          where: { id: data.factureOrigineId },
+          select: { clientId: true, type: true },
+        });
+        if (!origine || origine.type === 'AVOIR' || origine.clientId !== data.clientId) {
+          return next(new AppError(400, "La facture d'origine de l'avoir est introuvable ou n'appartient pas à ce client"));
+        }
+      }
+
       const lignes = await buildLignes(data.lignes, sign);
       const totals = computeTotals(lignes, data.remiseGlobalPct, data.remiseGlobalMontant, 1);
       const refType = factureType === 'AVOIR' ? 'FACTURE_AVOIR' : 'FACTURE';
@@ -1155,6 +1195,7 @@ export const commerceController = {
             notes: data.notes,
             conditions: data.conditions,
             mentionSpeciale: data.mentionSpeciale || null,
+            factureOrigineId: factureType === 'AVOIR' ? (data.factureOrigineId || null) : null,
             createdById: req.user?.id,
             updatedById: req.user?.id,
             lignes: { create: lignes },
@@ -1234,12 +1275,20 @@ export const commerceController = {
       }
 
       // Seules les factures BROUILLON sont modifiables librement.
-      // Exception : passer une facture VALIDEE à ANNULEE est autorisé.
-      if (existing.statut !== 'BROUILLON') {
-        const isAnnulation = data.statut === 'ANNULEE' && Object.keys(data).length === 1;
-        if (!isAnnulation) {
-          return next(new AppError(400, 'Seule une facture en brouillon peut être modifiée. Utilisez les actions dédiées (valider, annuler).'));
+      // Exceptions : passer une facture VALIDEE à ANNULEE ; un admin peut corriger une facture validée
+      // (même numéro, même statut — le stock et l'état de paiement sont recalculés).
+      const isAnnulation = existing.statut !== 'BROUILLON' && data.statut === 'ANNULEE' && Object.keys(data).length === 1;
+      const isCorrectionApresValidation = existing.statut !== 'BROUILLON' && !isAnnulation;
+      if (isCorrectionApresValidation) {
+        if (existing.statut === 'ANNULEE') {
+          return next(new AppError(400, 'Une facture annulée ne peut pas être modifiée.'));
         }
+        if (!userCan(req.user?.role, 'editValidatedCommerce')) {
+          return next(new AppError(403, 'Seul un administrateur peut modifier une facture validée.'));
+        }
+        // Le statut et le type restent pilotés par les actions dédiées (paiements, annulation)
+        delete data.statut;
+        delete data.type;
       }
 
       let lignesData = undefined;
@@ -1330,6 +1379,26 @@ export const commerceController = {
           }
         }
 
+        // Correction d'une facture validée dont les lignes changent : on remet en stock ce qui a
+        // réellement été sorti pour cette facture, puis on sort les quantités des nouvelles lignes.
+        // Une facture qui n'avait aucun effet sur le stock n'en a toujours pas.
+        if (isCorrectionApresValidation && lignesData && existing.type === 'FACTURE' && req.user?.id) {
+          const reprise = await stockService.reverseNetFactureMouvements(existing.id, req.user.id, tx);
+          if (reprise.errors.length > 0) {
+            throw new AppError(400, `Correction du stock impossible : ${reprise.errors.join(', ')}`);
+          }
+          if (reprise.hadMovements) {
+            const stockResult = await stockService.processFactureValidation(updatedFacture.id, updatedFacture.lignes, req.user.id, undefined, tx);
+            if (!stockResult.success) {
+              throw new AppError(400, `Stock insuffisant : ${stockResult.errors.join(', ')}`);
+            }
+          }
+        }
+        if (isCorrectionApresValidation) {
+          // Le total a pu changer : statut payé / partiellement payé recalculé
+          await updateFacturePaiementStatus(updatedFacture.id, tx);
+        }
+
         // Si annulation d'une facture validée, reverser le stock
         if (existing.statut === 'VALIDEE' && newStatut === 'ANNULEE' && existing.type === 'FACTURE' && req.user?.id) {
           await stockService.reverseFactureMouvements(
@@ -1344,7 +1413,11 @@ export const commerceController = {
         return updatedFacture;
       });
 
-      await createAuditLog(req.user!.id, 'UPDATE', 'Facture', facture.id, { after: facture });
+      await createAuditLog(req.user!.id, 'UPDATE', 'Facture', facture.id, {
+        before: isCorrectionApresValidation ? existing : undefined,
+        after: facture,
+        ...(isCorrectionApresValidation && { action: 'MODIFICATION_APRES_VALIDATION' }),
+      } as any);
 
       // Émettre des événements selon le changement de statut
       if (wasValidated) {
@@ -1364,6 +1437,7 @@ export const commerceController = {
 
       res.json({ facture });
     } catch (error) {
+      if (error instanceof AppError) return next(error);
       logger.error({ err: error }, 'Update facture error');
       const message = error instanceof Error ? error.message : 'Erreur lors de la mise à jour de la facture';
       return next(new AppError(500, message));
@@ -1688,6 +1762,7 @@ export const commerceController = {
               siegeAI: true,
               siegeNIS: true,
               siegeNIN: true,
+              siegeBP: true,
             },
           },
           site: {
@@ -1737,6 +1812,7 @@ export const commerceController = {
               siegeAI: true,
               siegeNIS: true,
               siegeNIN: true,
+              siegeBP: true,
             },
           },
           site: {
@@ -1787,6 +1863,7 @@ export const commerceController = {
               siegeAI: true,
               siegeNIS: true,
               siegeNIN: true,
+              siegeBP: true,
             },
           },
           commande: { select: { refBonCommandeClient: true, dateCommande: true } },
@@ -1804,6 +1881,7 @@ export const commerceController = {
             },
           },
           site: { select: { id: true, nom: true, ville: true, adresse: true } },
+          factureOrigine: { select: { id: true, ref: true } },
           lignes: { orderBy: { ordre: 'asc' } },
         },
       });
@@ -1820,13 +1898,16 @@ export const commerceController = {
       });
 
       const { generateFacturePDF } = await import('../services/pdf.service.js');
+      // ?duplicata=1 : même document avec la mention « DUPLICATA » sous le titre
+      const duplicata = req.query.duplicata === '1' || req.query.duplicata === 'true';
       const pdfBuffer = await generateFacturePDF({
         ...facture,
         enTete,
+        duplicata,
       } as any);
 
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${facture.ref.replace(/\//g, '-')}.pdf"`);
+      res.setHeader('Content-Disposition', `inline; filename="${facture.ref.replace(/\//g, '-')}${duplicata ? '-DUPLICATA' : ''}.pdf"`);
       res.setHeader('Content-Length', pdfBuffer.length);
       res.send(pdfBuffer);
     } catch (error) {
@@ -1998,8 +2079,13 @@ export const commerceController = {
 
       const existing = await prisma.bonLivraison.findUnique({ where: { id } });
       if (!existing) return next(new AppError(404, 'Bon de livraison non trouvé'));
-      if (existing.statut !== 'BROUILLON') {
-        return next(new AppError(400, 'Seul un bon de livraison en brouillon peut être modifié'));
+      // Un BL validé (confirmé / livré) n'est modifiable que par un admin ; jamais un BL annulé
+      const blValide = existing.statut !== 'BROUILLON';
+      if (blValide && (existing.statut === 'ANNULE' || !userCan(req.user?.role, 'editValidatedCommerce'))) {
+        return next(new AppError(blValide && existing.statut !== 'ANNULE' ? 403 : 400,
+          existing.statut === 'ANNULE'
+            ? 'Un bon de livraison annulé ne peut pas être modifié'
+            : 'Seul un administrateur peut modifier un bon de livraison validé'));
       }
 
       const bl = await prisma.bonLivraison.update({
@@ -2053,7 +2139,11 @@ export const commerceController = {
         },
       });
 
-      await createAuditLog(userId || 'system', 'UPDATE', 'BonLivraison', bl.id, { before: existing, after: bl });
+      await createAuditLog(userId || 'system', 'UPDATE', 'BonLivraison', bl.id, {
+        before: existing, after: bl, ...(blValide && { action: 'MODIFICATION_APRES_VALIDATION' }),
+      } as any);
+      // Les quantités livrées ont pu changer : recalcul de l'état de livraison de la commande
+      if (blValide) await commerceController._checkAndUpdateCommandeStatut(existing.commandeId, { reouvrir: true });
       res.json(bl);
     } catch (error) {
       if (error instanceof AppError) return next(error);
@@ -2302,6 +2392,7 @@ export const commerceController = {
           siegeAI: bl.client.siegeAI,
           siegeNIS: bl.client.siegeNIS,
           siegeNIN: bl.client.siegeNIN,
+          siegeBP: bl.client.siegeBP,
         },
         commande: bl.commande ? { ref: bl.commande.ref, refBonCommandeClient: bl.commande.refBonCommandeClient, typeDocument: bl.commande.typeDocument } : null,
         site: bl.site,
@@ -2428,15 +2519,17 @@ export const commerceController = {
     }
   },
 
-  // Méthode interne : met à jour le statut de la commande si toutes les lignes sont livrées
-  async _checkAndUpdateCommandeStatut(commandeId: string | null | undefined) {
+  // Méthode interne : met à jour le statut de la commande si toutes les lignes sont livrées.
+  // reouvrir : une commande LIVREE qui ne l'est plus entièrement (BL validé corrigé à la baisse) repasse VALIDEE.
+  async _checkAndUpdateCommandeStatut(commandeId: string | null | undefined, options: { reouvrir?: boolean } = {}) {
     if (!commandeId) return;
     try {
       const commande = await prisma.commande.findUnique({
         where: { id: commandeId },
         include: { lignes: true },
       });
-      if (!commande || commande.statut === 'ANNULEE' || commande.statut === 'LIVREE') return;
+      if (!commande || commande.statut === 'ANNULEE') return;
+      if (commande.statut === 'LIVREE' && !options.reouvrir) return;
 
       const dejaLivrees = await prisma.bonLivraisonLigne.groupBy({
         by: ['commandeLigneId'],
@@ -2448,8 +2541,10 @@ export const commerceController = {
       });
       const livreeMap = new Map(dejaLivrees.map(d => [d.commandeLigneId, d._sum.quantiteLivree || 0]));
       const toutLivre = commande.lignes.every(l => (livreeMap.get(l.id) || 0) >= l.quantite);
-      if (toutLivre) {
+      if (toutLivre && commande.statut !== 'LIVREE') {
         await prisma.commande.update({ where: { id: commandeId }, data: { statut: 'LIVREE', updatedAt: new Date() } });
+      } else if (!toutLivre && commande.statut === 'LIVREE') {
+        await prisma.commande.update({ where: { id: commandeId }, data: { statut: 'VALIDEE', updatedAt: new Date() } });
       }
     } catch {
       // non-bloquant

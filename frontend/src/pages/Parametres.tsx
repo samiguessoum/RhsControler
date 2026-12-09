@@ -865,6 +865,7 @@ export function ParametresPage() {
         ai: settings.ai || '',
         nis: settings.nis || '',
         nin: settings.nin || '',
+        bp: settings.bp || '',
         compteBancaire: settings.compteBancaire || '',
         rib: settings.rib || '',
         banque: settings.banque || '',
@@ -1621,6 +1622,16 @@ export function ParametresPage() {
                           onChange={(e) => handleSettingsChange('nin', e.target.value)}
                         />
                         <p className="text-xs text-muted-foreground">NIN du gérant</p>
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="bp">BP</Label>
+                        <Input
+                          id="bp"
+                          placeholder="Ex : 2000073546"
+                          value={settingsForm.bp || ''}
+                          onChange={(e) => handleSettingsChange('bp', e.target.value)}
+                        />
+                        <p className="text-xs text-muted-foreground">Affiché « BP : … » dans le bloc Émetteur des documents</p>
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="capitalSocial">Capital social</Label>

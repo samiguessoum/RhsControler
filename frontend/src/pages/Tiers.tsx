@@ -920,6 +920,7 @@ function TiersFormDialog({
           siegeAI: tiersData.siegeAI,
           siegeNIS: tiersData.siegeNIS,
           siegeNIN: tiersData.siegeNIN,
+          siegeBP: tiersData.siegeBP,
           tvaIntracom: tiersData.tvaIntracom,
           capital: tiersData.capital,
           siegeNom: tiersData.siegeNom,
@@ -1766,6 +1767,14 @@ function TiersFormDialog({
                     />
                     <p className="text-xs text-muted-foreground">NIN du gérant</p>
                   </div>
+                  <div className="space-y-2">
+                    <Label>BP</Label>
+                    <Input
+                      value={formData.siegeBP || ''}
+                      onChange={(e) => setFormData({ ...formData, siegeBP: e.target.value })}
+                    />
+                    <p className="text-xs text-muted-foreground">Affiché « BP : … » sur les documents</p>
+                  </div>
                 </div>
               </div>
             </CollapsibleSection>
@@ -1968,7 +1977,7 @@ function TiersDetailDialog({
             </div>
 
             {/* Legal Info */}
-            {(tiers.formeJuridique || tiers.siegeRC || tiers.siegeNIF || tiers.siegeTIN || tiers.siegeAI || tiers.siegeNIS || tiers.siegeNIN) && (
+            {(tiers.formeJuridique || tiers.siegeRC || tiers.siegeNIF || tiers.siegeTIN || tiers.siegeAI || tiers.siegeNIS || tiers.siegeNIN || tiers.siegeBP) && (
               <div className="space-y-3">
                 <h3 className="font-semibold border-b pb-2">Informations légales</h3>
                 <div className="rounded-lg border bg-white p-4 space-y-4">
@@ -2013,6 +2022,12 @@ function TiersDetailDialog({
                       <div className="space-y-1">
                         <p className="text-xs font-bold text-foreground">NIN</p>
                         <p className="text-sm text-foreground break-all">{tiers.siegeNIN}</p>
+                      </div>
+                    )}
+                    {tiers.siegeBP && (
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-foreground">BP</p>
+                        <p className="text-sm text-foreground break-all">{tiers.siegeBP}</p>
                       </div>
                     )}
                   </div>

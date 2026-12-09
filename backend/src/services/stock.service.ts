@@ -382,6 +382,52 @@ export const stockService = {
   },
 
   /**
+   * Annule le stock réellement sorti pour une facture (correction après validation).
+   * Les mouvements d'une facture sont retrouvés par leur motif « … - <factureId> » :
+   * net = sorties − entrées déjà enregistrées, par produit ; une entrée compense ce net.
+   * Retourne `hadMovements` : la facture avait-elle un effet sur le stock ?
+   */
+  async reverseNetFactureMouvements(
+    factureId: string,
+    userId: string,
+    tx?: Prisma.TransactionClient
+  ): Promise<{ hadMovements: boolean; errors: string[] }> {
+    const db = tx || prisma;
+    const errors: string[] = [];
+
+    const mouvements = await db.mouvementStock.findMany({
+      where: { motif: { endsWith: ` - ${factureId}` }, produitServiceId: { not: null } },
+      select: { produitServiceId: true, type: true, quantite: true },
+    });
+
+    const netParProduit = new Map<string, number>();
+    for (const m of mouvements) {
+      const signe = m.type === 'SORTIE' ? 1 : m.type === 'ENTREE' ? -1 : 0;
+      netParProduit.set(m.produitServiceId!, (netParProduit.get(m.produitServiceId!) ?? 0) + signe * m.quantite);
+    }
+
+    let hadMovements = false;
+    for (const [produitServiceId, net] of netParProduit) {
+      if (net <= 1e-9) continue;
+      hadMovements = true;
+      const result = await this.createMouvement(
+        {
+          produitServiceId,
+          type: 'ENTREE',
+          quantite: net,
+          motif: `Correction facture client - ${factureId}`,
+          reference: factureId,
+          userId,
+        },
+        tx
+      );
+      if (!result.success && result.error) errors.push(result.error);
+    }
+
+    return { hadMovements, errors };
+  },
+
+  /**
    * Met à jour le stock lors de la réception d'une commande fournisseur (entrée de stock)
    */
   async processReceptionFournisseur(
