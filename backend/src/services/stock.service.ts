@@ -640,7 +640,7 @@ export const stockService = {
       },
     });
     return produits
-      .filter((p) => p.quantite <= p.stockMinimum)
+      .filter((p) => p.stockMinimum > 0 && p.quantite <= p.stockMinimum)
       .sort((a, b) => a.quantite - b.quantite);
   },
 

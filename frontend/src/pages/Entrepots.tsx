@@ -247,7 +247,7 @@ export function EntrepotsPage() {
     return sum + s.quantite * prix;
   }, 0);
   const stocksEnAlerte = stocks.filter(
-    (s) => s.produit.stockMinimum != null && s.quantite <= (s.produit.stockMinimum ?? 0)
+    (s) => (s.produit.stockMinimum ?? 0) > 0 && s.quantite <= (s.produit.stockMinimum ?? 0)
   );
 
   return (
@@ -639,7 +639,7 @@ export function EntrepotsPage() {
                         <TableBody>
                           {stocks.map((s) => {
                             const isAlerte =
-                              s.produit.stockMinimum != null &&
+                              (s.produit.stockMinimum ?? 0) > 0 &&
                               s.quantite <= (s.produit.stockMinimum ?? 0);
                             const valeur = s.quantite * (s.produit.prixAchatHT ?? s.produit.prixVenteHT ?? 0);
                             return (

@@ -217,7 +217,7 @@ function ProduitCard({
 }) {
   const config = TYPE_CONFIG[produit.type];
   const Icon = config.icon;
-  const isStockLow = produit.aStock && produit.quantite <= produit.stockMinimum;
+  const isStockLow = produit.aStock && produit.stockMinimum > 0 && produit.quantite <= produit.stockMinimum;
   const modeAppro = getModeAppro(produit);
 
   return (
@@ -1312,8 +1312,8 @@ export default function ProduitsServices() {
                         </TableCell>
                         <TableCell className="text-right whitespace-nowrap">
                           {produit.aStock ? (
-                            <span className={cn('text-sm', produit.quantite <= produit.stockMinimum ? 'text-orange-500 font-medium' : '')}>
-                              {produit.quantite <= produit.stockMinimum && <AlertTriangle className="h-3 w-3 inline mr-1" />}
+                            <span className={cn('text-sm', produit.stockMinimum > 0 && produit.quantite <= produit.stockMinimum ? 'text-orange-500 font-medium' : '')}>
+                              {produit.stockMinimum > 0 && produit.quantite <= produit.stockMinimum && <AlertTriangle className="h-3 w-3 inline mr-1" />}
                               {produit.quantite} <span className="text-muted-foreground font-normal text-xs">{produit.unite}</span>
                             </span>
                           ) : (
@@ -2671,7 +2671,7 @@ export default function ProduitsServices() {
             const detailConfig = TYPE_CONFIG[selectedProduit.type];
             const DetailIcon = detailConfig.icon;
             const detailModeAppro = getModeAppro(selectedProduit);
-            const detailIsStockLow = selectedProduit.aStock && selectedProduit.quantite <= selectedProduit.stockMinimum;
+            const detailIsStockLow = selectedProduit.aStock && selectedProduit.stockMinimum > 0 && selectedProduit.quantite <= selectedProduit.stockMinimum;
             const detailFournisseurs = getFournisseursForProduit(selectedProduit);
             const stockPct = selectedProduit.stockMaximum && selectedProduit.stockMaximum > 0
               ? Math.min(100, (selectedProduit.quantite / selectedProduit.stockMaximum) * 100)

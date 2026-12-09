@@ -8,6 +8,16 @@ import logger from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 
 
+
+/**
+ * Stock bas = un seuil minimum est réglé et la quantité l'a atteint.
+ * Sans seuil (0), un produit à 0 n'est pas une alerte « réapprovisionnement » :
+ * c'est ce qui faisait apparaître GOLIATH GEL et KLERAT en alerte permanente.
+ */
+function estStockBas(p: { quantite: number; stockMinimum: number }): boolean {
+  return p.stockMinimum > 0 && p.quantite <= p.stockMinimum;
+}
+
 export const produitsServicesController = {
   // ============ PRODUITS/SERVICES ============
 
@@ -114,7 +124,7 @@ export const produitsServicesController = {
       // Filtrer les produits en stock bas si demandé
       let result = produits;
       if (stockBas === 'true') {
-        result = produits.filter((p) => p.aStock && p.quantite <= p.stockMinimum);
+        result = produits.filter((p) => p.aStock && estStockBas(p));
       }
 
       res.json({
@@ -1511,7 +1521,7 @@ export const produitsServicesController = {
         where: { type: 'PRODUIT', actif: true, aStock: true },
         select: { quantite: true, stockMinimum: true },
       });
-      const stockBas = produitsAvecStock.filter((p) => p.quantite <= p.stockMinimum).length;
+      const stockBas = produitsAvecStock.filter(estStockBas).length;
 
       // Mouvements récents (7 derniers jours)
       const mouvementsRecents = await prisma.mouvementStock.count({
@@ -1561,7 +1571,7 @@ export const produitsServicesController = {
       });
 
       const alertes = produits
-        .filter((p) => p.quantite <= p.stockMinimum)
+        .filter(estStockBas)
         .map((p) => ({
           ...p,
           deficit: p.stockMinimum - p.quantite,

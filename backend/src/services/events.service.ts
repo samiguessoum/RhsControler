@@ -353,7 +353,8 @@ export async function checkLowStock(): Promise<void> {
     select: { id: true, nom: true, reference: true, quantite: true, stockMinimum: true },
   });
 
-  const produitsStockBas = tous.filter((p) => p.quantite <= p.stockMinimum);
+  // Seulement les produits avec un seuil réglé (sans seuil, 0 en stock n'est pas une alerte)
+  const produitsStockBas = tous.filter((p) => p.stockMinimum > 0 && p.quantite <= p.stockMinimum);
 
   for (const produit of produitsStockBas) {
     facturationEvents.emitEvent({
