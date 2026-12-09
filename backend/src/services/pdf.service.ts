@@ -786,7 +786,7 @@ function drawInvoiceTotals(doc: PDFKit.PDFDocument, facture: FactureDocument, y:
 
   const rows = [
     { label: 'Total HT', value: formatMontant(n(facture.totalHT)), bold: false },
-    { label: `Total TVA ${n(facture.totalHT) > 0 ? Math.round((n(facture.totalTVA) / n(facture.totalHT)) * 100) : 0}%`, value: formatMontant(n(facture.totalTVA)), bold: false },
+    { label: `Total TVA ${n(facture.totalHT) !== 0 ? Math.round((n(facture.totalTVA) / n(facture.totalHT)) * 100) : 0}%`, value: formatMontant(n(facture.totalTVA)), bold: false },
     { label: 'Total TTC', value: formatMontant(n(facture.totalTTC)), bold: true },
   ];
 
@@ -1159,7 +1159,7 @@ function drawDevisTotals(doc: PDFKit.PDFDocument, document: DocumentBase, y: num
   let curY = y + 4;
 
   // Calcul du taux TVA moyen pour affichage
-  const tvaRate = n(document.totalHT) > 0 ? Math.round((n(document.totalTVA) / n(document.totalHT)) * 100) : 19;
+  const tvaRate = n(document.totalHT) !== 0 ? Math.round((n(document.totalTVA) / n(document.totalHT)) * 100) : 19;
 
   const rows = [
     { label: 'Total HT', value: formatMontant(n(document.totalHT)), bold: false },
