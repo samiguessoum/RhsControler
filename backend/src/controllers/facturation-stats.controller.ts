@@ -62,6 +62,16 @@ async function calculerG50Brut(year: number) {
     orderBy: { datePaiement: 'asc' },
   });
 
+  // 2bis. Droit de timbre perçu sur les paiements en espèces (reversé avec la G50 du mois de perception)
+  const paiementsTimbre = await prisma.paiement.findMany({
+    where: {
+      droitTimbre: { gt: 0 },
+      statut: { notIn: ['ANNULE', 'REJETE'] },
+      datePaiement: { gte: startDate, lte: endDate },
+    },
+    select: { datePaiement: true, droitTimbre: true },
+  });
+
   // 3. TVA déductible — achats fournisseurs
   const facturesFournisseurs = await prisma.factureFournisseur.findMany({
     where: {
@@ -175,6 +185,9 @@ async function calculerG50Brut(year: number) {
       tvaNette,
       aPayer: tvaNette > 0 ? tvaNette : 0,
       credit: tvaNette < 0 ? Math.abs(tvaNette) : 0,
+      droitTimbre: paiementsTimbre
+        .filter((p) => new Date(p.datePaiement).getMonth() === i)
+        .reduce((s, p) => s + p.droitTimbre, 0),
     };
   });
 
@@ -220,13 +233,17 @@ export async function calculerG50(year: number) {
       tvaNette,
       aPayer: tvaNette > 0 ? tvaNette : 0,
       credit: tvaNette < 0 ? -tvaNette : 0,
+      // Le droit de timbre ne s'impute pas sur un crédit de TVA : il s'ajoute au montant à verser
+      totalAVerser: (tvaNette > 0 ? tvaNette : 0) + m.droitTimbre,
     };
   });
   const totalAnnuel = moisDetails.reduce((acc, m) => ({
     tvaCollectee: acc.tvaCollectee + m.tvaCollectee.total.montantTVA,
     tvaDeductible: acc.tvaDeductible + m.tvaDeductible.total.montantTVA,
     aPayer: acc.aPayer + m.aPayer,
-  }), { tvaCollectee: 0, tvaDeductible: 0, aPayer: 0 });
+    droitTimbre: acc.droitTimbre + m.droitTimbre,
+    totalAVerser: acc.totalAVerser + m.totalAVerser,
+  }), { tvaCollectee: 0, tvaDeductible: 0, aPayer: 0, droitTimbre: 0, totalAVerser: 0 });
   const creditFinAnnee = moisDetails[11].credit;
   return {
     moisDetails,

@@ -1,3 +1,4 @@
+import { calculerDroitTimbre } from '@/lib/droit-timbre';
 import { useMemo, useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -697,7 +698,7 @@ function DocumentDetailSheet({
               <div className="flex justify-between">
                 <span className="text-sm">Reste à payer</span>
                 <span className="font-bold text-blue-700">
-                  {formatMontant((document.totalTTC || 0) - (document.totalPaye || 0))}
+                  {formatMontant((document.totalTTC || 0) - (document.totalAvoirs || 0) - (document.totalPaye || 0))}
                 </span>
               </div>
               {/* Liste des paiements */}
@@ -709,9 +710,9 @@ function DocumentDetailSheet({
                       <div key={index} className="flex justify-between items-center bg-white p-2 rounded text-sm">
                         <div>
                           <span className="text-muted-foreground">{formatDate(paiement.datePaiement)}</span>
-                          {paiement.modePaiement && (
+                          {(paiement.modePaiement || paiement.mode) && (
                             <span className="ml-2 text-xs bg-blue-100 px-2 py-0.5 rounded">
-                              {paiement.modePaiement.libelle}
+                              {paiement.modePaiement?.libelle ?? ({ ESPECES: 'Espèces', CHEQUE: 'Chèque', VIREMENT: 'Virement', CARTE: 'Carte', EFFET: 'Effet' } as Record<string, string>)[paiement.mode] ?? paiement.mode}
                             </span>
                           )}
                           {paiement.reference && (
@@ -720,7 +721,12 @@ function DocumentDetailSheet({
                             </span>
                           )}
                         </div>
-                        <span className="font-medium text-green-700">+{formatMontant(paiement.montant)}</span>
+                        <span className="font-medium text-green-700 text-right">
+                          +{formatMontant(paiement.montant)}
+                          {(paiement.droitTimbre || 0) > 0 && (
+                            <span className="block text-[11px] font-normal text-muted-foreground">+ timbre {formatMontant(paiement.droitTimbre)}</span>
+                          )}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -2377,9 +2383,9 @@ function FactureDetailDialog({
                             <div className="flex justify-between items-start">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="text-muted-foreground">{formatDate(paiement.datePaiement)}</span>
-                                {paiement.modePaiement && (
+                                {(paiement.modePaiement || paiement.mode) && (
                                   <Badge variant="outline" className="text-xs">
-                                    {paiement.modePaiement.libelle}
+                                    {paiement.modePaiement?.libelle ?? ({ ESPECES: 'Espèces', CHEQUE: 'Chèque', VIREMENT: 'Virement', CARTE: 'Carte', EFFET: 'Effet' } as Record<string, string>)[paiement.mode] ?? paiement.mode}
                                   </Badge>
                                 )}
                                 {badge && (
@@ -2394,8 +2400,11 @@ function FactureDetailDialog({
                                   <span className="text-xs text-muted-foreground">{paiement.banque}</span>
                                 )}
                               </div>
-                              <span className={cn("font-medium ml-2", paiement.statut === 'REJETE' ? 'text-red-600 line-through' : 'text-green-700')}>
+                              <span className={cn("font-medium ml-2 text-right", paiement.statut === 'REJETE' ? 'text-red-600 line-through' : 'text-green-700')}>
                                 +{formatMontant(paiement.montant)}
+                                {(paiement.droitTimbre || 0) > 0 && (
+                                  <span className="block text-[11px] font-normal text-muted-foreground">+ timbre {formatMontant(paiement.droitTimbre)}</span>
+                                )}
                               </span>
                             </div>
                             {/* Dates de suivi */}
@@ -6437,6 +6446,25 @@ export function CommercePage() {
                   </SelectContent>
                 </Select>
               </div>
+
+              {/* Droit de timbre : paiement en espèces */}
+              {paiementForm.modePaiement === 'ESPECES' && paiementForm.montant > 0 && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  {calculerDroitTimbre(paiementForm.montant) > 0 ? (
+                    <>
+                      <p>
+                        Droit de timbre à percevoir en plus : <strong>{formatMontant(calculerDroitTimbre(paiementForm.montant))}</strong>
+                      </p>
+                      <p className="text-xs mt-1">
+                        Total à encaisser du client : <strong>{formatMontant(paiementForm.montant + calculerDroitTimbre(paiementForm.montant))}</strong>.
+                        Le timbre est reversé avec la G50 du mois.
+                      </p>
+                    </>
+                  ) : (
+                    <p>Pas de droit de timbre (montant inférieur ou égal à 300 DA).</p>
+                  )}
+                </div>
+              )}
 
               {/* Champs conditionnels pour chèque */}
               {paiementForm.modePaiement === 'CHEQUE' && (

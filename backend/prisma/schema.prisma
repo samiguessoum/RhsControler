@@ -1410,8 +1410,10 @@ model Paiement {
   facture          Facture        @relation(fields: [factureId], references: [id], onDelete: Cascade)
   modePaiementId   String?
   modePaiement     ModePaiement?  @relation(fields: [modePaiementId], references: [id])
+  mode             String? // ESPECES, CHEQUE, VIREMENT, CARTE, EFFET
   datePaiement     DateTime       @default(now())
   montant          Float
+  droitTimbre      Float          @default(0) // droit de timbre perçu en plus (paiement en espèces)
   reference        String?
   banque           String?
   dateDepot        DateTime?

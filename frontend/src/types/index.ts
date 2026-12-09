@@ -1626,8 +1626,10 @@ export interface Paiement {
   factureId: string;
   modePaiementId?: string;
   modePaiement?: { code: string; libelle: string };
+  mode?: string;
   datePaiement: string;
   montant: number;
+  droitTimbre?: number;
   reference?: string;
   banque?: string;
   dateDepot?: string;

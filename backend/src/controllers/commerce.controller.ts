@@ -1,3 +1,4 @@
+import { calculerDroitTimbre, MODES_SOUMIS_TIMBRE } from '../utils/droit-timbre.js';
 import { Response, NextFunction } from 'express';
 import { randomUUID } from 'crypto';
 import { prisma } from '../config/database.js';
@@ -1685,14 +1686,19 @@ export const commerceController = {
       // Statut initial : CHEQUE → RECU, autres modes → ENCAISSE directement
       const isCheque = data.modePaiement === 'CHEQUE';
       const statutInitial = isCheque ? 'RECU' : 'ENCAISSE';
+      // Droit de timbre : perçu en plus du montant réglé, uniquement pour les paiements en espèces
+      const mode: string | undefined = typeof data.modePaiement === 'string' ? data.modePaiement : undefined;
+      const droitTimbre = mode && MODES_SOUMIS_TIMBRE.includes(mode) ? calculerDroitTimbre(Number(data.montant) || 0) : 0;
 
       const paiement = await prisma.$transaction(async (tx) => {
         const newPaiement = await tx.paiement.create({
           data: {
             factureId: data.factureId,
             modePaiementId: data.modePaiementId,
+            mode,
             datePaiement: parseDate(data.datePaiement) ?? new Date(),
             montant: data.montant,
+            droitTimbre,
             reference: data.reference,
             banque: data.banque,
             notes: data.notes,

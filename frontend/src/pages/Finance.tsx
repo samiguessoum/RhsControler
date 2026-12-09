@@ -130,6 +130,10 @@ function exportMoisG50Csv(mois: any, annee: number) {
   rows.push(['TVA Déductible', '', '', '', fmtCsv(mois.tvaDeductible?.total?.montantHT ?? 0), fmtCsv(mois.tvaDeductible?.total?.montantTVA ?? 0), ''].join(S));
   if ((mois.creditReporte ?? 0) > 0) rows.push(['Crédit reporté du mois précédent', '', '', '', '', fmtCsv(-(mois.creditReporte ?? 0)), ''].join(S));
   rows.push([`TVA NETTE ${(mois.tvaNette ?? 0) > 0 ? 'À VERSER' : 'CRÉDIT À REPORTER'}`, '', '', '', '', fmtCsv(Math.abs(mois.tvaNette ?? 0)), ''].join(S));
+  if ((mois.droitTimbre ?? 0) > 0) {
+    rows.push(['Droit de timbre (paiements en espèces)', '', '', '', '', fmtCsv(mois.droitTimbre), ''].join(S));
+    rows.push(['TOTAL À VERSER (TVA + timbre)', '', '', '', '', fmtCsv(mois.totalAVerser ?? 0), ''].join(S));
+  }
   downloadCsv(rows.join('\n'), `G50_${mois.nomMois}_${annee}.csv`);
 }
 function exportAnnuelG50Csv(g50Data: any) {
@@ -621,6 +625,12 @@ export function FinancePage() {
                           {fmtFull(Math.abs(currentMoisData.tvaNette || 0))}
                         </p>
                       </div>
+                      {(currentMoisData.droitTimbre || 0) > 0 && (
+                        <div className="text-center">
+                          <p className="text-muted-foreground">+ Droit de timbre</p>
+                          <p className="font-bold text-orange-700">{fmtFull(currentMoisData.droitTimbre)}</p>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </CardContent>
@@ -690,6 +700,9 @@ export function FinancePage() {
                                 {(mois.tvaNette || 0) < 0 && '− '}{fmtFull(Math.abs(mois.tvaNette || 0))}
                                 {(mois.creditReporte || 0) > 0 && (
                                   <div className="text-[11px] font-normal text-muted-foreground">dont crédit reporté − {fmtFull(mois.creditReporte)}</div>
+                                )}
+                                {(mois.droitTimbre || 0) > 0 && (
+                                  <div className="text-[11px] font-normal text-orange-700">+ droit de timbre {fmtFull(mois.droitTimbre)}</div>
                                 )}
                               </TableCell>
                               <TableCell className="text-center">
