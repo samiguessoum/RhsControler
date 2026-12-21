@@ -1498,6 +1498,43 @@ export const paiementsDiversApi = {
   },
 };
 
+export interface EncaissementAnterieur {
+  id: string;
+  clientId?: string | null;
+  client?: { id: string; nomEntreprise: string } | null;
+  clientNom?: string | null;
+  referenceFacture: string;
+  dateFacture?: string | null;
+  dateEncaissement: string;
+  nature: 'PRESTATION' | 'PRODUIT';
+  mode?: string | null;
+  montantTTC: number;
+  tauxTVA: number;
+  montantHT: number;
+  montantTVA: number;
+  droitTimbre: number;
+  notes?: string | null;
+  createdBy?: { prenom: string; nom: string };
+}
+
+export const encaissementsAnterieursApi = {
+  list: async (annee: number): Promise<EncaissementAnterieur[]> => {
+    const { data } = await api.get('/facturation/encaissements-anterieurs', { params: { annee } });
+    return data.encaissements;
+  },
+  create: async (payload: Partial<EncaissementAnterieur>) => {
+    const { data } = await api.post('/facturation/encaissements-anterieurs', payload);
+    return data.encaissement as EncaissementAnterieur;
+  },
+  update: async (id: string, payload: Partial<EncaissementAnterieur>) => {
+    const { data } = await api.put(`/facturation/encaissements-anterieurs/${id}`, payload);
+    return data.encaissement as EncaissementAnterieur;
+  },
+  delete: async (id: string) => {
+    await api.delete(`/facturation/encaissements-anterieurs/${id}`);
+  },
+};
+
 export const facturationStatsApi = {
   getGlobal: async (annee?: number): Promise<any> => {
     const { data } = await api.get('/facturation/stats/global', { params: { annee } });

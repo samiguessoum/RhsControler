@@ -237,6 +237,7 @@ model User {
   fieldReportsGeneres        FieldReport[]       @relation("FIReportGeneratedBy")
   fieldReportsMisAJour       FieldReport[]       @relation("FIReportUpdatedBy")
   fieldInterventionEvents    FieldInterventionEvent[]
+  encaissementsAnterieurs    EncaissementAnterieur[]
   siteDocumentsUploades      SiteDocument[]      @relation("SiteDocumentUploadedBy")
   importLogsCrees            ImportLog[]         @relation("ImportLogCreatedBy")
   emailsEnvoyes              EmailLog[]          @relation("EmailLogSentBy")
@@ -361,6 +362,7 @@ model Client {
   commandes            Commande[]
   bonsLivraison        BonLivraison[]
   factures             Facture[]
+  encaissementsAnterieurs EncaissementAnterieur[]
   commandesFournisseur CommandeFournisseur[] @relation("CommandesFournisseur")
   facturesFournisseur  FactureFournisseur[]  @relation("FacturesFournisseur")
   charges              Charge[]              @relation("ChargesFournisseur")
@@ -2575,4 +2577,31 @@ model Avenant {
   @@unique([contratId, numero])
   @@index([contratId])
   @@index([bonCommandeId])
+}
+
+// ── Encaissements de factures des années précédentes (factures hors logiciel) ──
+// Pour régulariser la G50 : une prestation encaissée maintenant donne lieu à TVA ce mois-ci,
+// même si la facture date d'une année antérieure (souvent faite dans l'ancien logiciel).
+model EncaissementAnterieur {
+  id               String   @id @default(uuid())
+  clientId         String?
+  client           Client?  @relation(fields: [clientId], references: [id])
+  clientNom        String? // si le client n'existe pas dans le logiciel
+  referenceFacture String
+  dateFacture      DateTime?
+  dateEncaissement DateTime
+  nature           String   @default("PRESTATION") // PRESTATION : TVA due à l'encaissement ; PRODUIT : TVA déjà déclarée à la facture
+  mode             String? // ESPECES, CHEQUE, VIREMENT, CARTE, EFFET
+  montantTTC       Float
+  tauxTVA          Float    @default(19)
+  montantHT        Float
+  montantTVA       Float
+  droitTimbre      Float    @default(0)
+  notes            String?
+  createdById      String
+  createdBy        User     @relation(fields: [createdById], references: [id])
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([dateEncaissement])
 }

@@ -114,6 +114,7 @@ import avenantController from '../controllers/avenant.controller.js';
 import planningController from '../controllers/planning.controller.js';
 import { zoningController } from '../controllers/zoning.controller.js';
 import { fieldInterventionController } from '../controllers/field-intervention.controller.js';
+import { encaissementAnterieurController } from '../controllers/encaissement-anterieur.controller.js';
 import { reclamationController } from '../controllers/reclamation.controller.js';
 import multer from 'multer';
 import path from 'path';
@@ -517,6 +518,10 @@ router.get('/facturation/stats/tresorerie', authMiddleware, canDo('viewFacturati
 router.get('/facturation/stats/retards', authMiddleware, canDo('viewFacturation'), facturationStatsController.getFacturesEnRetard);
 router.get('/facturation/tva/annees', authMiddleware, canDo('viewFacturation'), facturationStatsController.getAnneesDisponibles);
 router.get('/facturation/tva/g50', authMiddleware, canDo('viewFacturation'), facturationStatsController.getG50);
+router.get('/facturation/encaissements-anterieurs', authMiddleware, canDo('viewFacturation'), encaissementAnterieurController.list);
+router.post('/facturation/encaissements-anterieurs', authMiddleware, canDo('viewFacturation'), encaissementAnterieurController.create);
+router.put('/facturation/encaissements-anterieurs/:id', authMiddleware, canDo('viewFacturation'), encaissementAnterieurController.update);
+router.delete('/facturation/encaissements-anterieurs/:id', authMiddleware, canDo('viewFacturation'), encaissementAnterieurController.delete);
 router.get('/facturation/stats/mensuel', authMiddleware, canDo('viewFacturation'), facturationStatsController.getMensuel);
 router.get('/facturation/stats/top-clients', authMiddleware, canDo('viewFacturation'), facturationStatsController.getTopClients);
 

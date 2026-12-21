@@ -17,6 +17,7 @@ import { Progress } from '@/components/ui/progress';
 import { facturationStatsApi, commerceApi } from '@/services/api';
 import { useAuthStore } from '@/store/auth.store';
 import { cn } from '@/lib/utils';
+import { EncaissementsAnterieurs } from '@/components/EncaissementsAnterieurs';
 
 // ── Formatters ──────────────────────────────────────────
 function fmt(v: number | null | undefined): string {
@@ -366,6 +367,9 @@ export function FinancePage() {
                   </div>
                   <div className="pl-4 space-y-1.5 text-xs text-gray-500">
                     <div className="flex justify-between"><span>Clients</span><span>{fmt(tresorerieStats?.encaissements?.facturesClients)}</span></div>
+                    {(tresorerieStats?.encaissements?.facturesAnterieures || 0) > 0 && (
+                      <div className="flex justify-between"><span>Factures années précédentes</span><span>{fmt(tresorerieStats?.encaissements?.facturesAnterieures)}</span></div>
+                    )}
                     <div className="flex justify-between"><span>Divers</span><span>{fmt(tresorerieStats?.encaissements?.paiementsDivers)}</span></div>
                   </div>
                   <div className="flex items-center justify-between p-3 bg-red-50 rounded-lg">
@@ -863,6 +867,8 @@ export function FinancePage() {
                 )}
               </CardContent>
             </Card>
+
+            <EncaissementsAnterieurs annee={selectedYear} />
 
             <Card className="border-dashed border-muted-foreground/30">
               <CardContent className="p-4">

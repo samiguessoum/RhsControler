@@ -62,6 +62,13 @@ async function calculerG50Brut(year: number) {
     orderBy: { datePaiement: 'asc' },
   });
 
+  // 2ter. Encaissements de factures des années précédentes (hors logiciel) : prestations → TVA à l'encaissement
+  const encaissementsAnterieurs = await prisma.encaissementAnterieur.findMany({
+    where: { dateEncaissement: { gte: startDate, lte: endDate } },
+    include: { client: { select: { nomEntreprise: true } } },
+    orderBy: { dateEncaissement: 'asc' },
+  });
+
   // 2bis. Droit de timbre perçu sur les paiements en espèces (reversé avec la G50 du mois de perception)
   const paiementsTimbre = await prisma.paiement.findMany({
     where: {
@@ -132,6 +139,22 @@ async function calculerG50Brut(year: number) {
         tvaProportionnelle,
       };
     });
+    // Factures des années précédentes encaissées ce mois (prestations uniquement : TVA due à l'encaissement)
+    const anterieursMois = encaissementsAnterieurs.filter((e) => new Date(e.dateEncaissement).getMonth() === i);
+    for (const e of anterieursMois.filter((e) => e.nature === 'PRESTATION')) {
+      paiementsServicesDetail.push({
+        id: e.id,
+        factureId: null as any,
+        factureRef: `${e.referenceFacture} (antérieure)`,
+        factureType: 'FACTURE' as any,
+        client: { nomEntreprise: e.client?.nomEntreprise ?? e.clientNom ?? '—' },
+        datePaiement: e.dateEncaissement,
+        dateEncaissement: e.dateEncaissement,
+        montantEncaisse: e.montantTTC,
+        htProportionnel: e.montantHT,
+        tvaProportionnelle: e.montantTVA,
+      } as any);
+    }
     const tvaCollecteeServices = paiementsServicesDetail.reduce((s, p) => s + p.tvaProportionnelle, 0);
     const htCollecteeServices = paiementsServicesDetail.reduce((s, p) => s + p.htProportionnel, 0);
 
@@ -187,7 +210,12 @@ async function calculerG50Brut(year: number) {
       credit: tvaNette < 0 ? Math.abs(tvaNette) : 0,
       droitTimbre: paiementsTimbre
         .filter((p) => new Date(p.datePaiement).getMonth() === i)
-        .reduce((s, p) => s + p.droitTimbre, 0),
+        .reduce((s, p) => s + p.droitTimbre, 0)
+        + anterieursMois.reduce((s, e) => s + e.droitTimbre, 0),
+      encaissementsAnterieurs: anterieursMois.map((e) => ({
+        id: e.id, referenceFacture: e.referenceFacture, client: e.client?.nomEntreprise ?? e.clientNom,
+        dateEncaissement: e.dateEncaissement, nature: e.nature, montantTTC: e.montantTTC, montantTVA: e.montantTVA,
+      })),
     };
   });
 
@@ -640,6 +668,13 @@ export const facturationStatsController = {
       const encaissementsDivers = paiementsDivers.find((p) => p.typeOperation === 'ENCAISSEMENT')?._sum.montant || 0;
       const decaissementsDivers = paiementsDivers.find((p) => p.typeOperation === 'DECAISSEMENT')?._sum.montant || 0;
 
+      // Factures des années précédentes encaissées cette année (hors logiciel)
+      const anterieurs = await prisma.encaissementAnterieur.findMany({
+        where: { dateEncaissement: { gte: startDate, lte: endDate } },
+        select: { dateEncaissement: true, montantTTC: true },
+      });
+      const totalAnterieurs = anterieurs.reduce((s, e) => s + e.montantTTC, 0);
+
       // Évolution mensuelle
       const evolutionMensuelle = [];
       for (let month = 0; month < 12; month++) {
@@ -666,7 +701,8 @@ export const facturationStatsController = {
           }),
         ]);
 
-        const encaissements = (recus._sum.montant || 0) + (divers.find((d) => d.typeOperation === 'ENCAISSEMENT')?._sum.montant || 0);
+        const encaissements = (recus._sum.montant || 0) + (divers.find((d) => d.typeOperation === 'ENCAISSEMENT')?._sum.montant || 0)
+          + anterieurs.filter((e) => new Date(e.dateEncaissement).getMonth() === month).reduce((s, e) => s + e.montantTTC, 0);
         const decaissements =
           (fournis._sum.montant || 0) +
           (charges._sum.montant || 0) +
@@ -681,7 +717,7 @@ export const facturationStatsController = {
         });
       }
 
-      const totalEncaissements = (paiementsRecus._sum.montant || 0) + encaissementsDivers;
+      const totalEncaissements = (paiementsRecus._sum.montant || 0) + encaissementsDivers + totalAnterieurs;
       const totalDecaissements =
         (paiementsFournisseurs._sum.montant || 0) + (paiementsCharges._sum.montant || 0) + decaissementsDivers;
 
@@ -689,6 +725,7 @@ export const facturationStatsController = {
         annee: year,
         encaissements: {
           facturesClients: paiementsRecus._sum.montant || 0,
+          facturesAnterieures: totalAnterieurs,
           paiementsDivers: encaissementsDivers,
           total: totalEncaissements,
         },
@@ -783,7 +820,7 @@ export const facturationStatsController = {
         Array.from({ length: 12 }, async (_, m) => {
           const start = new Date(year, m, 1);
           const end = new Date(year, m + 1, 0, 23, 59, 59);
-          const [ca, enc] = await Promise.all([
+          const [ca, enc, ant] = await Promise.all([
             prisma.facture.aggregate({
               where: { dateFacture: { gte: start, lte: end }, statut: { notIn: ['BROUILLON', 'ANNULEE'] } },
               _sum: { totalHT: true, totalTTC: true },
@@ -792,13 +829,17 @@ export const facturationStatsController = {
               where: encaisseEntre(start, end),
               _sum: { montant: true },
             }),
+            prisma.encaissementAnterieur.aggregate({
+              where: { dateEncaissement: { gte: start, lte: end } },
+              _sum: { montantTTC: true },
+            }),
           ]);
           return {
             mois: m + 1,
             label: MOIS[m],
             caHT: ca._sum.totalHT || 0,
             caTTC: ca._sum.totalTTC || 0,
-            encaissements: enc._sum.montant || 0,
+            encaissements: (enc._sum.montant || 0) + (ant._sum.montantTTC || 0),
           };
         })
       );
