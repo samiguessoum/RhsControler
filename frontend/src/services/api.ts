@@ -1706,6 +1706,10 @@ export const fieldInterventionsApi = {
     const { data } = await api.post(`/field-interventions/${id}/reject`);
     return data;
   },
+  devalider: async (id: string, motif?: string) => {
+    const { data } = await api.post(`/field-interventions/${id}/devalider`, { motif });
+    return data;
+  },
   upsertControls: async (id: string, controls: unknown[]) => {
     const { data } = await api.put(`/field-interventions/${id}/controls`, { controls });
     return data;
@@ -1789,6 +1793,10 @@ export const fieldReportsApi = {
   },
   generateWritten: async (siteId: string, payload: { titre: string; contenu: string }) => {
     const { data } = await api.post(`/sites/${siteId}/written-reports`, payload);
+    return data;
+  },
+  updateWritten: async (reportId: string, payload: { titre: string; contenu: string }) => {
+    const { data } = await api.put(`/field-reports/${reportId}/written`, payload);
     return data;
   },
 };

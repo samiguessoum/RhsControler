@@ -235,6 +235,8 @@ model User {
   reclamations               Reclamation[]       @relation("ReclamationCreatedBy")
   deviceControlAudits        DeviceControlAudit[] @relation("DeviceControlAuditChangedBy")
   fieldReportsGeneres        FieldReport[]       @relation("FIReportGeneratedBy")
+  fieldReportsMisAJour       FieldReport[]       @relation("FIReportUpdatedBy")
+  fieldInterventionEvents    FieldInterventionEvent[]
   siteDocumentsUploades      SiteDocument[]      @relation("SiteDocumentUploadedBy")
   importLogsCrees            ImportLog[]         @relation("ImportLogCreatedBy")
   emailsEnvoyes              EmailLog[]          @relation("EmailLogSentBy")
@@ -2108,6 +2110,7 @@ model FieldIntervention {
   products     FIProduct[]
   reports      FieldReport[]
   documents    FieldInterventionDocument[]
+  events       FieldInterventionEvent[]
 
   @@index([siteId])
   @@index([clientId])
@@ -2115,6 +2118,22 @@ model FieldIntervention {
   @@index([zoningVersionId])
   @@index([statut])
   @@index([dateIntervention])
+}
+
+// ── Historique d'une fiche terrain (validation, annulation de validation, corrections…) ──
+// Une fiche validée reste corrigeable par le bureau : chaque correction est tracée ici.
+model FieldInterventionEvent {
+  id                  String            @id @default(uuid())
+  fieldInterventionId String
+  fieldIntervention   FieldIntervention @relation(fields: [fieldInterventionId], references: [id], onDelete: Cascade)
+  userId              String
+  user                User              @relation(fields: [userId], references: [id])
+  action              String // SOUMISSION, VALIDATION, DEVALIDATION, RENVOI, ANNULATION, MODIFICATION
+  details             String?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([fieldInterventionId])
 }
 
 // ── Applicateurs d'une intervention terrain ───────────────────
@@ -2235,6 +2254,9 @@ model FieldReport {
   generatedById       String
   generatedBy         User               @relation("FIReportGeneratedBy", fields: [generatedById], references: [id])
   generatedAt         DateTime           @default(now())
+  misAJourParId       String? // dernière personne qui a regénéré / modifié le rapport
+  misAJourPar         User?              @relation("FIReportUpdatedBy", fields: [misAJourParId], references: [id])
+  misAJourLe          DateTime?
   createdAt           DateTime           @default(now())
 
   @@index([fieldInterventionId])

@@ -84,8 +84,9 @@ export const writtenReportService = {
     return context;
   },
 
-  // Génère un rapport écrit PDF, l'enregistre sur disque, crée FieldReport + SiteDocument
-  async generateWrittenReport(siteId: string, titre: string, contenu: string, generatedById: string) {
+  // Génère un rapport écrit PDF, l'enregistre sur disque, crée FieldReport + SiteDocument.
+  // Avec reportId : modifie ce rapport (le PDF est refait et remplace l'ancien, auteur et date de mise à jour tracés).
+  async generateWrittenReport(siteId: string, titre: string, contenu: string, generatedById: string, reportId?: string) {
     const site = await prisma.site.findUnique({
       where: { id: siteId },
       include: { client: { select: { nomEntreprise: true } } },
@@ -164,12 +165,27 @@ export const writtenReportService = {
       stream.on('error', reject);
     });
 
-    const existingCount = await prisma.fieldReport.count({ where: { siteId, pdfPath: { not: null } } });
+    if (reportId) {
+      const existant = await prisma.fieldReport.findUnique({ where: { id: reportId } });
+      if (!existant || existant.siteId !== siteId || !existant.pdfPath) throw new AppError(404, 'Rapport introuvable');
+      const report = await prisma.fieldReport.update({
+        where: { id: reportId },
+        data: { titre, conclusion: contenu, pdfPath: relativePath, misAJourParId: generatedById, misAJourLe: new Date() },
+        include: {
+          generatedBy: { select: { id: true, prenom: true, nom: true } },
+          misAJourPar: { select: { id: true, prenom: true, nom: true } },
+        },
+      });
+      const doc = await prisma.siteDocument.findFirst({ where: { siteId, path: existant.pdfPath } });
+      if (doc) await prisma.siteDocument.update({ where: { id: doc.id }, data: { titre, filename, path: relativePath } });
+      try { fs.unlinkSync(path.join(process.cwd(), existant.pdfPath)); } catch { /* déjà absent */ }
+      return report;
+    }
 
     const report = await prisma.fieldReport.create({
       data: {
         siteId,
-        version: existingCount + 1,
+        version: 1,
         statut: 'FINAL',
         titre,
         conclusion: contenu,

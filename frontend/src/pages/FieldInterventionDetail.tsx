@@ -15,6 +15,7 @@ import {
   Save,
   Send,
   ShieldCheck,
+  Undo2,
   Ban,
   Plus,
   Trash2,
@@ -205,7 +206,11 @@ export function FieldInterventionDetailPage() {
     });
   }, [fi]);
 
-  const isEditable = fi ? ['DRAFT', 'IN_PROGRESS'].includes(fi.statut) : false;
+  // Terrain : brouillon / en cours. Bureau : peut aussi corriger une fiche soumise ou validée (corrections tracées).
+  const isEditable = fi
+    ? ['DRAFT', 'IN_PROGRESS'].includes(fi.statut) || (isOffice && ['SUBMITTED', 'VALIDATED'].includes(fi.statut))
+    : false;
+  const isValidee = fi?.statut === 'VALIDATED';
 
   // ── Mutations contrôles dispositifs ─────────────────────────
   const buildSinglePayload = (deviceId: string, c: ControlFormState) => ([{
@@ -365,6 +370,19 @@ export function FieldInterventionDetailPage() {
     mutationFn: () => fieldInterventionsApi.cancel(id!),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] }); toast.success('Fiche annulée'); },
     onError: (error: any) => toast.error(error?.response?.data?.error || "Erreur lors de l'annulation"),
+  });
+
+  const [showDevalider, setShowDevalider] = useState(false);
+  const [motifDevalidation, setMotifDevalidation] = useState('');
+  const devaliderMutation = useMutation({
+    mutationFn: () => fieldInterventionsApi.devalider(id!, motifDevalidation.trim() || undefined),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      setShowDevalider(false);
+      setMotifDevalidation('');
+      toast.success('Validation annulée — la fiche est de nouveau « soumise »');
+    },
+    onError: (error: any) => toast.error(error?.response?.data?.error || "Erreur lors de l'annulation de la validation"),
   });
 
   const rejectMutation = useMutation({
@@ -804,6 +822,11 @@ export function FieldInterventionDetailPage() {
             <div className="flex items-center gap-1.5">
               <MapPin className="h-4 w-4 text-gray-400 shrink-0" />
               <Link to={`/sites/${fi.siteId}`} className="text-blue-600 underline">{fi.site?.nom}</Link>
+              {isOffice && (
+                <Link to={`/sites/${fi.siteId}?tab=rapports`} className="ml-2 text-xs text-gray-500 hover:text-blue-600 underline">
+                  Tous les rapports du site
+                </Link>
+              )}
             </div>
             <div className="flex items-center gap-1.5">
               <CalendarDays className="h-4 w-4 text-gray-400 shrink-0" />
@@ -821,6 +844,21 @@ export function FieldInterventionDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Fiche validée : reste corrigeable par le bureau, chaque correction est tracée */}
+      {isValidee && (
+        <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900">
+          <p className="font-medium flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4" />
+            Validée{fi.validatedBy ? ` par ${fi.validatedBy.prenom} ${fi.validatedBy.nom}` : ''}{fi.validatedAt ? ` le ${new Date(fi.validatedAt).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}
+          </p>
+          {isOffice && (
+            <p className="text-xs mt-1 text-green-800">
+              Vous pouvez encore corriger cette fiche directement : chaque correction est enregistrée dans l'historique (qui, quand, quoi).
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Navigation catégories */}
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
@@ -937,6 +975,48 @@ export function FieldInterventionDetailPage() {
           />
         </CardContent>
       </Card>
+
+      {/* Historique de la fiche — bureau */}
+      {isOffice && (fi.events?.length ?? 0) > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <History className="h-4 w-4 text-gray-500" /> Historique de la fiche
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="space-y-2">
+              {fi.events!.map((ev) => {
+                const LIBELLES: Record<string, { label: string; color: string }> = {
+                  SOUMISSION: { label: 'Soumise', color: 'bg-amber-100 text-amber-800' },
+                  VALIDATION: { label: 'Validée', color: 'bg-green-100 text-green-800' },
+                  DEVALIDATION: { label: 'Validation annulée', color: 'bg-orange-100 text-orange-800' },
+                  RENVOI: { label: 'Renvoyée en correction', color: 'bg-orange-100 text-orange-800' },
+                  ANNULATION: { label: 'Annulée', color: 'bg-red-100 text-red-800' },
+                  MODIFICATION: { label: 'Corrigée après validation', color: 'bg-blue-100 text-blue-800' },
+                };
+                const lib = LIBELLES[ev.action] ?? { label: ev.action, color: 'bg-gray-100 text-gray-700' };
+                const quand = ev.action === 'MODIFICATION' ? ev.updatedAt : ev.createdAt;
+                return (
+                  <div key={ev.id} className="text-sm border-b last:border-0 pb-2 last:pb-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className={cn('px-2 py-0.5 rounded-full text-xs font-semibold', lib.color)}>{lib.label}</span>
+                      <span className="text-xs text-gray-500">
+                        {ev.user ? `${ev.user.prenom} ${ev.user.nom}` : '—'} · {new Date(quand).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                    {ev.details && (
+                      <ul className="mt-1 text-xs text-gray-600 list-disc pl-5 space-y-0.5">
+                        {ev.details.split('\n').filter(Boolean).map((l, i) => <li key={i}>{l}</li>)}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Traçabilité — bureau uniquement */}
       {isOffice && (
@@ -1055,15 +1135,56 @@ export function FieldInterventionDetailPage() {
         </Card>
       )}
 
+      {/* Confirmation : annuler la validation */}
+      {showDevalider && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setShowDevalider(false)}>
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h2 className="font-semibold text-base">Annuler la validation ?</h2>
+            <p className="text-sm text-gray-600">
+              La fiche repasse « soumise » et les produits sortis du stock y sont remis. Rien n'est perdu : vous pourrez la valider de nouveau.
+              Pour une simple correction, inutile d'annuler la validation : modifiez directement la fiche.
+            </p>
+            <Textarea rows={2} placeholder="Motif (optionnel)" value={motifDevalidation} onChange={(e) => setMotifDevalidation(e.target.value)} />
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowDevalider(false)}>Retour</Button>
+              <Button className="bg-orange-600 hover:bg-orange-700" onClick={() => devaliderMutation.mutate()} disabled={devaliderMutation.isPending}>
+                Annuler la validation
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Barre d'actions */}
       <div className="fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg p-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
-        {isEditable && (
+        {['DRAFT', 'IN_PROGRESS'].includes(fi.statut) && (
           <>
             <Button variant="outline" className="w-full sm:w-auto" onClick={() => saveAllTouched(controls)} disabled={isSaving}>
               <Save className="h-4 w-4 mr-2" /> Enregistrer le brouillon
             </Button>
-            <Button className="w-full sm:w-auto" onClick={() => submitMutation.mutate()} disabled={submitMutation.isPending}>
-              <Send className="h-4 w-4 mr-2" /> Soumettre
+            {isOffice ? (
+              // Bureau : validation directe, sans passer par « soumise »
+              <Button
+                className="w-full sm:w-auto"
+                onClick={async () => { await saveAllTouched(controls); validateMutation.mutate(); }}
+                disabled={validateMutation.isPending || isSaving}
+              >
+                <ShieldCheck className="h-4 w-4 mr-2" /> Valider la fiche
+              </Button>
+            ) : (
+              <Button className="w-full sm:w-auto" onClick={() => submitMutation.mutate()} disabled={submitMutation.isPending}>
+                <Send className="h-4 w-4 mr-2" /> Soumettre
+              </Button>
+            )}
+          </>
+        )}
+        {isOffice && isValidee && (
+          <>
+            <span className="text-xs text-gray-500 sm:mr-auto text-center sm:text-left">
+              {isSaving ? 'Enregistrement…' : 'Corrections enregistrées automatiquement et tracées'}
+            </span>
+            <Button variant="outline" className="w-full sm:w-auto text-orange-700 border-orange-200 hover:text-orange-800" onClick={() => setShowDevalider(true)}>
+              <Undo2 className="h-4 w-4 mr-2" /> Annuler la validation
             </Button>
           </>
         )}

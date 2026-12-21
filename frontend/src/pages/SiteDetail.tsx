@@ -1477,6 +1477,8 @@ function RapportsTab({ siteId }: { siteId: string }) {
   const [showWrittenEditor, setShowWrittenEditor] = useState(false);
   const [writtenTitre, setWrittenTitre] = useState('');
   const [writtenContenu, setWrittenContenu] = useState('');
+  // Rapport écrit en cours de modification (null = nouveau rapport)
+  const [editingWrittenId, setEditingWrittenId] = useState<string | null>(null);
 
   const currentYear = new Date().getFullYear();
   const yearStart = `${currentYear}-01-01`;
@@ -1535,7 +1537,15 @@ function RapportsTab({ siteId }: { siteId: string }) {
     onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
   });
 
+  const openWrittenEdit = (r: any) => {
+    setEditingWrittenId(r.id);
+    setWrittenTitre(r.titre ?? '');
+    setWrittenContenu(r.conclusion ?? '');
+    setShowWrittenEditor(true);
+  };
+
   const openWrittenEditor = async () => {
+    setEditingWrittenId(null);
     try {
       const ctx = await fieldReportsApi.getContext(siteId);
       const today = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
@@ -1570,12 +1580,15 @@ function RapportsTab({ siteId }: { siteId: string }) {
   };
 
   const generateWrittenMut = useMutation({
-    mutationFn: () => fieldReportsApi.generateWritten(siteId, { titre: writtenTitre, contenu: writtenContenu }),
+    mutationFn: () => editingWrittenId
+      ? fieldReportsApi.updateWritten(editingWrittenId, { titre: writtenTitre, contenu: writtenContenu })
+      : fieldReportsApi.generateWritten(siteId, { titre: writtenTitre, contenu: writtenContenu }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['written-reports', siteId] });
       qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
       setShowWrittenEditor(false);
-      toast.success('Rapport PDF généré et archivé dans Documents');
+      toast.success(editingWrittenId ? 'Rapport modifié — le PDF a été mis à jour' : 'Rapport PDF généré et archivé dans Documents');
+      setEditingWrittenId(null);
     },
     onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
   });
@@ -1682,10 +1695,23 @@ function RapportsTab({ siteId }: { siteId: string }) {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium truncate">{r.titre}</p>
                     <p className="text-xs text-gray-400 mt-0.5">
-                      {new Date(r.generatedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}
-                      {r.generatedBy && ` — ${r.generatedBy.prenom} ${r.generatedBy.nom}`}
+                      {r.misAJourLe
+                        ? `Mis à jour le ${new Date(r.misAJourLe).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${r.misAJourPar ? ` par ${r.misAJourPar.prenom} ${r.misAJourPar.nom}` : ''}`
+                        : `${new Date(r.generatedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}${r.generatedBy ? ` — ${r.generatedBy.prenom} ${r.generatedBy.nom}` : ''}`}
                     </p>
                   </div>
+                  {r.dateDebut && r.dateFin && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs shrink-0"
+                      title="Refaire ce rapport avec les données actuelles (remplace le fichier)"
+                      disabled={generateExcelMut.isPending}
+                      onClick={() => generateExcelMut.mutate({ dateFrom: r.dateDebut.slice(0, 10), dateTo: r.dateFin.slice(0, 10) })}
+                    >
+                      Mettre à jour
+                    </Button>
+                  )}
                   <Button variant="outline" size="sm" className="h-7 text-xs gap-1 shrink-0" onClick={() => downloadReport(r)}>
                     <Download className="h-3.5 w-3.5" /> Télécharger
                   </Button>
@@ -1718,8 +1744,12 @@ function RapportsTab({ siteId }: { siteId: string }) {
                     <p className="text-xs text-gray-400 mt-0.5">
                       {new Date(r.generatedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}
                       {r.generatedBy && ` — ${r.generatedBy.prenom} ${r.generatedBy.nom}`}
+                      {r.misAJourLe && ` · modifié le ${new Date(r.misAJourLe).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${r.misAJourPar ? ` par ${r.misAJourPar.prenom} ${r.misAJourPar.nom}` : ''}`}
                     </p>
                   </div>
+                  <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 shrink-0" onClick={() => openWrittenEdit(r)}>
+                    <Pencil className="h-3.5 w-3.5" /> Modifier
+                  </Button>
                   <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 shrink-0" onClick={() => downloadReport(r)}>
                     <Download className="h-3.5 w-3.5" /> PDF
                   </Button>
@@ -1753,7 +1783,7 @@ function RapportsTab({ siteId }: { siteId: string }) {
       {/* ── Éditeur rapport écrit ────────────────────────────── */}
       <Dialog open={showWrittenEditor} onOpenChange={setShowWrittenEditor}>
         <DialogContent className="max-w-2xl">
-          <DialogHeader><DialogTitle>Nouveau rapport écrit</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editingWrittenId ? 'Modifier le rapport écrit' : 'Nouveau rapport écrit'}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-1">
               <Label>Titre *</Label>
@@ -1761,7 +1791,11 @@ function RapportsTab({ siteId }: { siteId: string }) {
             </div>
             <div className="space-y-1">
               <Label>Contenu *</Label>
-              <p className="text-xs text-gray-400">Pré-rempli avec le dernier rapport ou un gabarit automatique. Modifiez librement.</p>
+              <p className="text-xs text-gray-400">
+                {editingWrittenId
+                  ? 'Le PDF existant sera remplacé ; la date et l\'auteur de la modification sont conservés.'
+                  : 'Pré-rempli avec le dernier rapport ou un gabarit automatique. Modifiez librement.'}
+              </p>
               <textarea
                 className="w-full min-h-[320px] rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring font-mono leading-relaxed resize-y"
                 value={writtenContenu}
@@ -1773,7 +1807,7 @@ function RapportsTab({ siteId }: { siteId: string }) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowWrittenEditor(false)}>Annuler</Button>
             <Button onClick={() => generateWrittenMut.mutate()} disabled={!writtenTitre.trim() || !writtenContenu.trim() || generateWrittenMut.isPending}>
-              {generateWrittenMut.isPending ? 'Génération PDF…' : 'Générer le PDF'}
+              {generateWrittenMut.isPending ? 'Génération PDF…' : editingWrittenId ? 'Enregistrer et refaire le PDF' : 'Générer le PDF'}
             </Button>
           </DialogFooter>
         </DialogContent>

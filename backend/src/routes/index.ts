@@ -565,6 +565,7 @@ router.post('/field-interventions/:id/submit', authMiddleware, fieldIntervention
 router.post('/field-interventions/:id/validate', authMiddleware, canDo('manageInterventions'), fieldInterventionController.validate);
 router.post('/field-interventions/:id/cancel', authMiddleware, canDo('manageInterventions'), fieldInterventionController.cancel);
 router.post('/field-interventions/:id/reject', authMiddleware, canDo('manageInterventions'), fieldInterventionController.reject);
+router.post('/field-interventions/:id/devalider', authMiddleware, canDo('manageInterventions'), fieldInterventionController.devalider);
 router.put('/field-interventions/:id/controls', authMiddleware, fieldInterventionController.upsertControls);
 router.put('/field-interventions/:id/products', authMiddleware, fieldInterventionController.upsertProducts);
 router.get('/field-interventions/:id/simple-checks', authMiddleware, fieldInterventionController.getSimpleChecks);
@@ -578,6 +579,7 @@ router.get('/sites/:siteId/zoning-analytics', authMiddleware, fieldInterventionC
 router.get('/sites/:siteId/field-reports', authMiddleware, fieldInterventionController.listSiteFieldReports);
 router.post('/sites/:siteId/field-reports', authMiddleware, canDo('manageInterventions'), fieldInterventionController.generateSiteFieldReport);
 router.get('/field-reports/:id/download', authMiddleware, fieldInterventionController.downloadFieldReport);
+router.put('/field-reports/:id/written', authMiddleware, canDo('manageInterventions'), fieldInterventionController.updateWrittenReport);
 
 // Rapports écrits (PDF)
 router.get('/sites/:siteId/rapport-context', authMiddleware, canDo('manageInterventions'), fieldInterventionController.getWrittenReportContext);

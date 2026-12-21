@@ -589,16 +589,33 @@ export const fieldReportService = {
     const filePath     = path.join(uploadDir, filename);
     await workbook.xlsx.writeFile(filePath);
 
-    const existingCount = await prisma.fieldReport.count({ where: { siteId } });
     const titre         = `Rapport tendance — ${site.nom} — ${formatDate(dateFrom)} au ${formatDate(dateTo)}`;
     const relativePath  = `uploads/field-reports/${siteId}/${filename}`;
+
+    // Plus de « versions » : regénérer la même période remplace le rapport existant (date et auteur mis à jour)
+    const existant = await prisma.fieldReport.findFirst({
+      where: { siteId, xlsxPath: { not: null }, dateDebut: dateFrom, dateFin: dateTo },
+      orderBy: { generatedAt: 'desc' },
+    });
+    if (existant) {
+      const ancienChemin = existant.xlsxPath!;
+      const report = await prisma.fieldReport.update({
+        where: { id: existant.id },
+        data: { titre, xlsxPath: relativePath, misAJourParId: generatedById, misAJourLe: new Date() },
+      });
+      const doc = await prisma.siteDocument.findFirst({ where: { siteId, path: ancienChemin } });
+      if (doc) await prisma.siteDocument.update({ where: { id: doc.id }, data: { titre, filename, path: relativePath } });
+      else await prisma.siteDocument.create({ data: { siteId, titre, type: 'rapport', filename, path: relativePath, annee: dateFrom.getFullYear(), uploadedById: generatedById } });
+      try { fs.unlinkSync(path.join(process.cwd(), ancienChemin)); } catch { /* fichier déjà absent */ }
+      return report;
+    }
 
     const report = await prisma.fieldReport.create({
       data: {
         siteId,
         dateDebut: dateFrom,
         dateFin: dateTo,
-        version: existingCount + 1,
+        version: 1,
         statut: 'FINAL',
         titre,
         xlsxPath: relativePath,

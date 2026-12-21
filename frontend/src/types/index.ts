@@ -2306,7 +2306,17 @@ export interface FieldIntervention {
   simpleChecks?: FISimpleCheck[];
   products?: FIProduct[];
   reports?: FieldReport[];
+  events?: FieldInterventionEvent[];
   _count?: { controls: number; products: number; reports: number };
+}
+
+export interface FieldInterventionEvent {
+  id: string;
+  action: 'SOUMISSION' | 'VALIDATION' | 'DEVALIDATION' | 'RENVOI' | 'ANNULATION' | 'MODIFICATION' | string;
+  details?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  user?: { id: string; nom: string; prenom: string };
 }
 
 export interface FIApplicateur {
@@ -2374,6 +2384,8 @@ export interface FieldReport {
   generatedById: string;
   generatedBy?: { id: string; nom: string; prenom: string };
   generatedAt: string;
+  misAJourLe?: string | null;
+  misAJourPar?: { id: string; nom: string; prenom: string } | null;
 }
 
 export type FICheckCategory = 'REGARDS' | 'GOLIATH' | 'AUTRE';

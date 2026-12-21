@@ -5,6 +5,95 @@ import { createAuditLog } from './audit.controller.js';
 import { AppError } from '../lib/errors.js';
 import logger from '../lib/logger.js';
 import planningService from '../services/planning.service.js';
+import { userCan } from '../middleware/role.middleware.js';
+import { compareNumeros } from '../utils/natural-sort.js';
+
+const STATUTS_TERRAIN = ['DRAFT', 'IN_PROGRESS'];
+
+// Terrain : fiche en brouillon / en cours. Bureau : peut aussi corriger une fiche soumise ou validée
+// (sans devoir la rouvrir ni refaire de rapport) — les corrections après validation sont tracées.
+function assertModifiable(req: AuthRequest, fi: { statut: string }) {
+  if (STATUTS_TERRAIN.includes(fi.statut)) return;
+  if ((fi.statut === 'SUBMITTED' || fi.statut === 'VALIDATED') && userCan(req.user!.role as any, 'manageInterventions')) return;
+  throw new AppError(400, 'Cette intervention ne peut plus être modifiée');
+}
+
+// Une saisie fait passer un brouillon « en cours », mais ne fait jamais reculer une fiche soumise ou validée
+const statutApresSaisie = (statut: string) => (STATUTS_TERRAIN.includes(statut) ? 'IN_PROGRESS' : statut) as any;
+
+async function tracer(fieldInterventionId: string, userId: string, action: string, details?: string | null) {
+  await prisma.fieldInterventionEvent.create({ data: { fieldInterventionId, userId, action, details: details ?? null } });
+}
+
+// Correction d'une fiche validée : regroupée avec la correction précédente du même utilisateur (moins de 30 min)
+async function tracerCorrection(fi: { id: string; statut: string }, userId: string, lignes: string[]) {
+  if (fi.statut !== 'VALIDATED' || lignes.length === 0) return;
+  const recente = await prisma.fieldInterventionEvent.findFirst({
+    where: { fieldInterventionId: fi.id, userId, action: 'MODIFICATION', updatedAt: { gte: new Date(Date.now() - 30 * 60_000) } },
+    orderBy: { updatedAt: 'desc' },
+  });
+  if (recente) {
+    // Une même chose modifiée plusieurs fois : on garde la dernière valeur
+    const cle = (l: string) => l.split(' : ')[0];
+    const nouvellesCles = new Set(lignes.map(cle));
+    const fusion = [...(recente.details ?? '').split('\n').filter((l) => l && !nouvellesCles.has(cle(l))), ...lignes].slice(-60);
+    await prisma.fieldInterventionEvent.update({ where: { id: recente.id }, data: { details: fusion.join('\n') } });
+  } else {
+    await tracer(fi.id, userId, 'MODIFICATION', lignes.slice(-60).join('\n'));
+  }
+}
+
+// ── Stock : sorties liées à une fiche validée ──
+const MOTIF_SORTIE = (id: string) => `Intervention terrain #${id}`;
+const MOTIF_RETOUR = (id: string) => `Annulation intervention terrain #${id}`;
+
+/** Remet en stock ce que la fiche a sorti (annulation de validation, ou avant de recalculer après correction). */
+async function annulerSortiesStock(tx: any, id: string, userId: string) {
+  const mouvements = await tx.mouvementStock.findMany({
+    where: { OR: [{ type: 'SORTIE', motif: MOTIF_SORTIE(id) }, { type: 'ENTREE', motif: MOTIF_RETOUR(id) }] },
+    select: { produitServiceId: true, type: true, quantite: true },
+  });
+  const net = new Map<string, number>();
+  for (const m of mouvements) {
+    net.set(m.produitServiceId, (net.get(m.produitServiceId) ?? 0) + (m.type === 'SORTIE' ? m.quantite : -m.quantite));
+  }
+  for (const [produitServiceId, quantite] of net) {
+    if (quantite <= 0.0001) continue;
+    const ps = await tx.produitService.findUnique({ where: { id: produitServiceId }, select: { quantite: true } });
+    if (!ps) continue;
+    await tx.produitService.update({ where: { id: produitServiceId }, data: { quantite: ps.quantite + quantite } });
+    await tx.mouvementStock.create({
+      data: {
+        produitServiceId, type: 'ENTREE', quantite,
+        quantiteAvant: ps.quantite, quantiteApres: ps.quantite + quantite,
+        motif: MOTIF_RETOUR(id), userId,
+      },
+    });
+  }
+}
+
+/** Sort du stock les produits utilisés sur la fiche (à la validation). */
+async function appliquerSortiesStock(tx: any, id: string, userId: string) {
+  const fiProducts = await tx.fIProduct.findMany({
+    where: { fieldInterventionId: id, produitId: { not: null }, quantite: { not: null } },
+    select: { produitId: true, quantite: true, lot: true },
+  });
+  for (const fp of fiProducts) {
+    if (!fp.produitId || !fp.quantite) continue;
+    const ps = await tx.produitService.findUnique({ where: { id: fp.produitId }, select: { id: true, quantite: true, aStock: true } });
+    if (!ps || !ps.aStock) continue;
+    const quantiteAvant = ps.quantite;
+    const quantiteApres = Math.max(0, quantiteAvant - fp.quantite);
+    await tx.produitService.update({ where: { id: ps.id }, data: { quantite: quantiteApres } });
+    await tx.mouvementStock.create({
+      data: {
+        produitServiceId: ps.id, type: 'SORTIE', quantite: fp.quantite,
+        quantiteAvant, quantiteApres, motif: MOTIF_SORTIE(id),
+        numeroLot: fp.lot ?? undefined, userId,
+      },
+    });
+  }
+}
 
 // EQUIPE : vérifie que l'employé lié à req.user est bien affecté à cette intervention terrain.
 // Les autres rôles (bureau) ont accès à toutes les interventions.
@@ -105,9 +194,13 @@ export const fieldInterventionController = {
           products: true,
           reports: {
             include: { generatedBy: { select: { id: true, nom: true, prenom: true } } },
-            orderBy: { version: 'desc' },
+            orderBy: { generatedAt: 'desc' },
           },
           documents: true,
+          events: {
+            include: { user: { select: { id: true, nom: true, prenom: true } } },
+            orderBy: { createdAt: 'desc' },
+          },
         },
       });
       if (!fi) throw new AppError(404, 'Intervention terrain introuvable');
@@ -163,9 +256,7 @@ export const fieldInterventionController = {
       await assertFieldInterventionAccess(req, id);
       const existing = await prisma.fieldIntervention.findUnique({ where: { id } });
       if (!existing) throw new AppError(404, 'Intervention introuvable');
-      if (!['DRAFT', 'IN_PROGRESS'].includes(existing.statut)) {
-        throw new AppError(400, 'Cette intervention ne peut plus être modifiée');
-      }
+      assertModifiable(req, existing);
 
       const { heureDebut, heureFin, commentaire, applicateurIds } = req.body;
 
@@ -182,11 +273,18 @@ export const fieldInterventionController = {
           where: { id },
           data: {
             heureDebut, heureFin, commentaire,
-            statut: 'IN_PROGRESS',
+            statut: statutApresSaisie(existing.statut),
             draftSavedAt: new Date(),
           },
         });
       });
+
+      const lignes: string[] = [];
+      if (commentaire !== undefined && (commentaire ?? '') !== (existing.commentaire ?? '')) lignes.push(`Commentaire général : « ${String(commentaire ?? '').slice(0, 120)} »`);
+      if (heureDebut !== undefined && heureDebut !== existing.heureDebut) lignes.push(`Heure de début : ${heureDebut || '—'}`);
+      if (heureFin !== undefined && heureFin !== existing.heureFin) lignes.push(`Heure de fin : ${heureFin || '—'}`);
+      if (applicateurIds !== undefined) lignes.push('Applicateurs : modifiés');
+      await tracerCorrection(existing, req.user!.id, lignes);
 
       res.json(updated);
     } catch (err) {
@@ -222,6 +320,7 @@ export const fieldInterventionController = {
         }
       }
 
+      await tracer(id, req.user!.id, 'SOUMISSION');
       await createAuditLog(req.user!.id, 'UPDATE', 'FieldIntervention', id, { after: { statut: 'SUBMITTED' } });
       res.json(updated);
     } catch (err) {
@@ -238,46 +337,38 @@ export const fieldInterventionController = {
       }
       const existing = await prisma.fieldIntervention.findUnique({ where: { id } });
       if (!existing) throw new AppError(404, 'Intervention introuvable');
-      if (existing.statut !== 'SUBMITTED') throw new AppError(400, "L'intervention doit être soumise avant validation");
+      // Parcours simplifié : le bureau peut valider directement une fiche en cours (sans étape « soumise »)
+      if (!['DRAFT', 'IN_PROGRESS', 'SUBMITTED'].includes(existing.statut)) {
+        throw new AppError(400, existing.statut === 'VALIDATED' ? 'Fiche déjà validée' : 'Cette fiche ne peut pas être validée');
+      }
 
       const updated = await prisma.$transaction(async (tx) => {
         const fi = await tx.fieldIntervention.update({
           where: { id },
-          data: { statut: 'VALIDATED', validatedById: req.user!.id, validatedAt: new Date() },
+          data: {
+            statut: 'VALIDATED', validatedById: req.user!.id, validatedAt: new Date(),
+            submittedAt: existing.submittedAt ?? new Date(),
+          },
         });
-
-        // Décrémentation stock pour chaque produit utilisé lié à un ProduitService
-        const fiProducts = await tx.fIProduct.findMany({
-          where: { fieldInterventionId: id, produitId: { not: null }, quantite: { not: null } },
-          select: { produitId: true, quantite: true, lot: true },
-        });
-
-        for (const fp of fiProducts) {
-          if (!fp.produitId || !fp.quantite) continue;
-          const ps = await tx.produitService.findUnique({ where: { id: fp.produitId }, select: { id: true, quantite: true, aStock: true } });
-          if (!ps || !ps.aStock) continue;
-
-          const quantiteAvant = ps.quantite;
-          const quantiteApres = Math.max(0, quantiteAvant - fp.quantite);
-
-          await tx.produitService.update({ where: { id: ps.id }, data: { quantite: quantiteApres } });
-          await tx.mouvementStock.create({
-            data: {
-              produitServiceId: ps.id,
-              type: 'SORTIE',
-              quantite: fp.quantite,
-              quantiteAvant,
-              quantiteApres,
-              motif: `Intervention terrain #${id}`,
-              numeroLot: fp.lot ?? undefined,
-              userId: req.user!.id,
-            },
-          });
-        }
-
+        // Sécurité : rien ne doit rester sorti d'une validation précédente avant de sortir le stock
+        await annulerSortiesStock(tx, id, req.user!.id);
+        await appliquerSortiesStock(tx, id, req.user!.id);
         return fi;
       });
 
+      // Validée sans passer par « soumise » : la visite planifiée liée devient réalisée
+      if (STATUTS_TERRAIN.includes(existing.statut) && existing.interventionId) {
+        try {
+          await planningService.marquerRealisee(existing.interventionId, req.user!.id, {
+            dateRealisee: existing.dateIntervention,
+            notesTerrain: existing.commentaire || undefined,
+          });
+        } catch (e) {
+          logger.warn({ err: e, interventionId: existing.interventionId }, 'Impossible de marquer la visite planning comme réalisée');
+        }
+      }
+
+      await tracer(id, req.user!.id, 'VALIDATION');
       await createAuditLog(req.user!.id, 'UPDATE', 'FieldIntervention', id, { after: { statut: 'VALIDATED' } });
       res.json(updated);
     } catch (err) {
@@ -294,6 +385,7 @@ export const fieldInterventionController = {
       if (existing.statut === 'VALIDATED') throw new AppError(400, 'Une intervention validée ne peut pas être annulée');
 
       await prisma.fieldIntervention.update({ where: { id }, data: { statut: 'CANCELLED' } });
+      await tracer(id, req.user!.id, 'ANNULATION');
       await createAuditLog(req.user!.id, 'UPDATE', 'FieldIntervention', id, { after: { statut: 'CANCELLED' } });
       res.status(204).send();
     } catch (err) {
@@ -316,7 +408,34 @@ export const fieldInterventionController = {
         where: { id },
         data: { statut: 'IN_PROGRESS', submittedAt: null },
       });
+      await tracer(id, req.user!.id, 'RENVOI');
       await createAuditLog(req.user!.id, 'UPDATE', 'FieldIntervention', id, { after: { statut: 'IN_PROGRESS', reason: 'rejected_for_correction' } });
+      res.json(updated);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // POST /api/field-interventions/:id/devalider — annule la validation (retour « soumise »), stock remis
+  async devalider(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      if (!['ADMIN', 'DIRECTION', 'SUPER_ADMIN'].includes(req.user!.role)) {
+        throw new AppError(403, 'Droits insuffisants');
+      }
+      const existing = await prisma.fieldIntervention.findUnique({ where: { id } });
+      if (!existing) throw new AppError(404, 'Intervention introuvable');
+      if (existing.statut !== 'VALIDATED') throw new AppError(400, "Cette fiche n'est pas validée");
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await annulerSortiesStock(tx, id, req.user!.id);
+        return tx.fieldIntervention.update({
+          where: { id },
+          data: { statut: 'SUBMITTED', validatedById: null, validatedAt: null },
+        });
+      });
+      await tracer(id, req.user!.id, 'DEVALIDATION', req.body?.motif ? String(req.body.motif).slice(0, 500) : null);
+      await createAuditLog(req.user!.id, 'UPDATE', 'FieldIntervention', id, { after: { statut: 'SUBMITTED', reason: 'devalidation' } });
       res.json(updated);
     } catch (err) {
       next(err);
@@ -343,9 +462,8 @@ export const fieldInterventionController = {
 
       const fi = await prisma.fieldIntervention.findUnique({ where: { id } });
       if (!fi) throw new AppError(404, 'Intervention introuvable');
-      if (!['DRAFT', 'IN_PROGRESS'].includes(fi.statut)) {
-        throw new AppError(400, 'Cette intervention ne peut plus être modifiée');
-      }
+      assertModifiable(req, fi);
+      const changements: { deviceId: string; avant: string | null; apres: string | null; obs: boolean; insectes: boolean }[] = [];
 
       await prisma.$transaction(async (tx) => {
         for (const ctrl of controls) {
@@ -369,6 +487,19 @@ export const fieldInterventionController = {
               updatedById: req.user!.id,
             },
           });
+
+          const statutChange = (existing?.statusCode ?? null) !== (ctrl.statusCode ?? null);
+          const obsChange = (existing?.observation ?? null) !== (ctrl.observation ?? null);
+          let insectesChange = false;
+          if (ctrl.insectCounts && fi.statut === 'VALIDATED') {
+            const cle = (l: { espece: string; count: number }[]) =>
+              l.filter((x) => x.count > 0).map((x) => `${x.espece}:${x.count}`).sort().join('|');
+            const anciens = existing ? await tx.insectCount.findMany({ where: { deviceControlId: existing.id }, select: { espece: true, count: true } }) : [];
+            insectesChange = cle(anciens) !== cle(ctrl.insectCounts);
+          }
+          if (statutChange || obsChange || insectesChange) {
+            changements.push({ deviceId: ctrl.deviceId, avant: existing?.statusCode ?? null, apres: ctrl.statusCode ?? null, obs: obsChange, insectes: insectesChange });
+          }
 
           if (existing && (existing.statusCode !== (ctrl.statusCode ?? null) || existing.observation !== (ctrl.observation ?? null))) {
             await tx.deviceControlAudit.create({
@@ -402,9 +533,29 @@ export const fieldInterventionController = {
 
         await tx.fieldIntervention.update({
           where: { id },
-          data: { statut: 'IN_PROGRESS', draftSavedAt: new Date() },
+          data: { statut: statutApresSaisie(fi.statut), draftSavedAt: new Date() },
         });
       });
+
+      if (fi.statut === 'VALIDATED' && changements.length > 0) {
+        const devices = await prisma.monitoringDevice.findMany({
+          where: { id: { in: changements.map((c) => c.deviceId) } },
+          select: { id: true, type: true, displayNumber: true, zone: { select: { nom: true } } },
+        });
+        const types = await prisma.deviceTypeConfig.findMany({ select: { code: true, label: true, numerote: true } });
+        const typeMap = new Map(types.map((t) => [t.code, t]));
+        const devMap = new Map(devices.map((d) => [d.id, d]));
+        const lignes = changements
+          .sort((a, b) => compareNumeros(devMap.get(a.deviceId)?.displayNumber, devMap.get(b.deviceId)?.displayNumber))
+          .map((c) => {
+            const d = devMap.get(c.deviceId);
+            const t = d ? typeMap.get(d.type) : undefined;
+            const nom = d ? `${t?.label ?? d.type}${t?.numerote === false ? ` (${d.zone?.nom ?? ''})` : ` #${d.displayNumber}`}` : 'Dispositif';
+            const quoi = c.avant !== c.apres ? `${c.avant ?? '—'} → ${c.apres ?? '—'}` : c.obs ? 'observation modifiée' : 'comptage modifié';
+            return `${nom} : ${quoi}`;
+          });
+        await tracerCorrection(fi, req.user!.id, lignes);
+      }
 
       res.json({ ok: true });
     } catch (err) {
@@ -436,9 +587,7 @@ export const fieldInterventionController = {
       await assertFieldInterventionAccess(req, id);
       const fi = await prisma.fieldIntervention.findUnique({ where: { id } });
       if (!fi) throw new AppError(404, 'Intervention introuvable');
-      if (!['DRAFT', 'IN_PROGRESS'].includes(fi.statut)) {
-        throw new AppError(400, 'Cette intervention ne peut plus être modifiée');
-      }
+      assertModifiable(req, fi);
 
       const { category, subType, statut, commentaire } = req.body;
       if (!category) throw new AppError(400, 'category est requis');
@@ -453,8 +602,12 @@ export const fieldInterventionController = {
 
       await prisma.fieldIntervention.update({
         where: { id },
-        data: { statut: 'IN_PROGRESS', draftSavedAt: new Date() },
+        data: { statut: statutApresSaisie(fi.statut), draftSavedAt: new Date() },
       });
+      const libelles: Record<string, string> = { REGARDS: 'Regards / Avaloirs', GOLIATH: 'Goliath (état général)', AUTRE: 'Autre' };
+      await tracerCorrection(fi, req.user!.id, [
+        `${libelles[category] ?? category}${sub ? ` · ${sub.replace(/_/g, ' ').toLowerCase()}` : ''} : ${statut === 'OK' ? 'OK' : statut === 'PAS_OK' ? 'Pas OK' : '—'}${commentaire ? ` (« ${String(commentaire).slice(0, 80)} »)` : ''}`,
+      ]);
 
       res.json(check);
     } catch (err) {
@@ -506,8 +659,14 @@ export const fieldInterventionController = {
       };
 
       if (!Array.isArray(products)) throw new AppError(400, 'products doit être un tableau');
+      const fi = await prisma.fieldIntervention.findUnique({ where: { id } });
+      if (!fi) throw new AppError(404, 'Intervention introuvable');
+      assertModifiable(req, fi);
+      const avant = await prisma.fIProduct.findMany({ where: { fieldInterventionId: id }, select: { nom: true, quantite: true, unite: true, lot: true } });
 
       await prisma.$transaction(async (tx) => {
+        // Fiche déjà validée : le stock suit la correction (on remet l'ancien, on sort le nouveau)
+        if (fi.statut === 'VALIDATED') await annulerSortiesStock(tx, id, req.user!.id);
         await tx.fIProduct.deleteMany({ where: { fieldInterventionId: id } });
         if (products.length > 0) {
           await tx.fIProduct.createMany({
@@ -524,7 +683,14 @@ export const fieldInterventionController = {
             })),
           });
         }
+        if (fi.statut === 'VALIDATED') await appliquerSortiesStock(tx, id, req.user!.id);
       });
+
+      const resume = (l: { nom: string; quantite?: number | null; unite?: string | null; lot?: string | null }[]) =>
+        l.map((p) => `${p.nom}${p.quantite ? ` ${p.quantite}${p.unite ? ` ${p.unite}` : ''}` : ''}${p.lot ? ` (lot ${p.lot})` : ''}`).join(', ') || 'aucun';
+      if (resume(avant) !== resume(products)) {
+        await tracerCorrection(fi, req.user!.id, [`Produits : ${resume(products)}`]);
+      }
 
       const updated = await prisma.fIProduct.findMany({ where: { fieldInterventionId: id } });
       res.json(updated);
@@ -625,7 +791,10 @@ export const fieldInterventionController = {
       const { siteId } = req.params;
       const reports = await prisma.fieldReport.findMany({
         where: { siteId },
-        include: { generatedBy: { select: { id: true, nom: true, prenom: true } } },
+        include: {
+          generatedBy: { select: { id: true, nom: true, prenom: true } },
+          misAJourPar: { select: { id: true, nom: true, prenom: true } },
+        },
         orderBy: { generatedAt: 'desc' },
       });
       res.json(reports);
@@ -708,13 +877,34 @@ export const fieldInterventionController = {
     }
   },
 
+  // PUT /api/field-reports/:id/written — modifie un rapport écrit existant (PDF refait, trace conservée)
+  async updateWrittenReport(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const { id } = req.params;
+      const { titre, contenu } = req.body;
+      if (!titre?.trim()) throw new AppError(400, 'Le titre est requis');
+      if (!contenu?.trim()) throw new AppError(400, 'Le contenu est requis');
+      const existant = await prisma.fieldReport.findUnique({ where: { id }, select: { siteId: true } });
+      if (!existant?.siteId) throw new AppError(404, 'Rapport introuvable');
+      const { writtenReportService } = await import('../services/written-report.service.js');
+      const report = await writtenReportService.generateWrittenReport(existant.siteId, titre.trim(), contenu.trim(), req.user!.id, id);
+      await createAuditLog(req.user!.id, 'UPDATE', 'FieldReport', id, { after: { titre: report.titre } });
+      res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   // GET /api/sites/:siteId/written-reports — liste des rapports écrits PDF
   async listWrittenReports(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { siteId } = req.params;
       const reports = await prisma.fieldReport.findMany({
         where: { siteId, pdfPath: { not: null } },
-        include: { generatedBy: { select: { id: true, prenom: true, nom: true } } },
+        include: {
+          generatedBy: { select: { id: true, prenom: true, nom: true } },
+          misAJourPar: { select: { id: true, prenom: true, nom: true } },
+        },
         orderBy: { generatedAt: 'desc' },
       });
       res.json(reports);
