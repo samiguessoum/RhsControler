@@ -7,8 +7,19 @@ export const DEVICE_TYPE_MODE_LABELS: Record<DeviceTypeConfig['mode'], string> =
   APPATAGE: "Appâtage (états de contrôle)",
   PIEGE: 'Piège (états de contrôle)',
   COMPTAGE: "Comptage d'insectes (type FK)",
-  GOLIATH: 'Goliath Gel (OK / Pas OK)',
+  GOLIATH: 'OK / Pas OK (Goliath, Tornado…)',
 };
+
+/** Le type affiche-t-il un numéro ? (Goliath, Tornado… : non) */
+export const estNumerote = (t?: Pick<DeviceTypeConfig, 'numerote'> | null) => t?.numerote !== false;
+
+/** « #05 » pour un type numéroté, rien sinon. */
+export const numeroAffiche = (displayNumber: string | null | undefined, t?: Pick<DeviceTypeConfig, 'numerote'> | null) =>
+  estNumerote(t) && displayNumber ? `#${displayNumber}` : '';
+
+/** Tri « humain » des numéros : 2 avant 10. */
+export const compareNumeros = (a?: string | null, b?: string | null) =>
+  String(a ?? '').localeCompare(String(b ?? ''), 'fr', { numeric: true, sensitivity: 'base' });
 
 // Type inconnu (supprimé ou pas encore chargé) : affichage neutre avec le code brut
 const fallbackType = (code: string): DeviceTypeConfig => ({
@@ -20,6 +31,7 @@ const fallbackType = (code: string): DeviceTypeConfig => ({
   color: '#64748b',
   mode: 'PIEGE',
   inclureTendances: true,
+  numerote: true,
   actif: false,
   ordre: 999,
 });

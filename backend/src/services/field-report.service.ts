@@ -5,6 +5,7 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { prisma } from '../config/database.js';
 import { AppError } from '../lib/errors.js';
 import { formatDateFr as formatDate } from '../utils/date.utils.js';
+import { compareNumeros } from '../utils/natural-sort.js';
 
 // ── Polices ───────────────────────────────────────────────────────────────────
 // Chargement des polices Liberation (installées via apt fonts-liberation)
@@ -369,7 +370,7 @@ export const fieldReportService = {
 
     // ── Collecte brute ────────────────────────────────────────────────────────
     // inclus : compté dans les synthèses / graphes (case « Compter dans les rapports de tendances »)
-    type RawFK   = { visite: string; date: string; zone: string; num: string; counts: Record<string, number>; obs: string; inclus: boolean };
+    type RawFK   = { visite: string; date: string; zone: string; typeLabel: string; num: string; counts: Record<string, number>; obs: string; inclus: boolean };
     type RawCtrl = { visite: string; date: string; zone: string; typeLabel: string; num: string; etat: string; obs: string; inclus: boolean };
 
     const fkRows:    RawFK[]   = [];
@@ -381,14 +382,20 @@ export const fieldReportService = {
       const dateStr = formatDate(fi.dateIntervention);
       const visite  = fi.type === 'OPERATION' ? 'Opération de traitement' : 'Visite de contrôle';
 
-      for (const ctrl of fi.controls) {
+      // Dans chaque visite : par type (ordre des paramètres) puis par numéro croissant (2 avant 10)
+      const controlsTries = [...fi.controls].sort((a, b) =>
+        (typeConfig.get(a.device.type)?.ordre ?? 999) - (typeConfig.get(b.device.type)?.ordre ?? 999)
+        || compareNumeros(a.device.displayNumber, b.device.displayNumber));
+
+      for (const ctrl of controlsTries) {
         const zone      = ctrl.device.zone?.nom ?? '—';
         const num       = String(ctrl.device.displayNumber ?? '');
         const obs       = ctrl.observation ?? '';
         const type      = ctrl.device.type;
         const config    = typeConfig.get(type);
         const mode      = config?.mode ?? 'PIEGE';
-        const typeLabel = SHORT_LABELS[type] ?? config?.label ?? type;
+        // Désignation Excel (Paramètres → Dispositifs), sinon nom court historique, sinon libellé
+        const typeLabel = config?.designationExcel?.trim() || SHORT_LABELS[type] || config?.label || type;
         const inclus    = config?.inclureTendances ?? true;
 
         if (mode === 'COMPTAGE') {
@@ -397,7 +404,7 @@ export const fieldReportService = {
             if (ic.espece in counts) counts[ic.espece] = ic.count;
             else counts['Autres'] += ic.count;
           }
-          fkRows.push({ visite, date: dateStr, zone, num, counts, obs, inclus });
+          fkRows.push({ visite, date: dateStr, zone, typeLabel, num, counts, obs, inclus });
         } else if (mode === 'GOLIATH') {
           // Goliath : renseigné par l'applicateur sur la fiche terrain, mais absent du rapport de tendance
           continue;
@@ -450,7 +457,7 @@ export const fieldReportService = {
     addTitle(shFK, 'Contrôle destructeurs d\'insectes', ESPECES.length + 6);
     styleHeader(shFK.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', ...ESPECES, 'Observation']));
     for (const r of fkRows) {
-      const row = shFK.addRow([r.visite, r.date, r.zone, 'FK', r.num, ...ESPECES.map((e) => r.counts[e] > 0 ? r.counts[e] : 0), r.obs]);
+      const row = shFK.addRow([r.visite, r.date, r.zone, r.typeLabel, r.num, ...ESPECES.map((e) => r.counts[e] > 0 ? r.counts[e] : 0), r.obs]);
       row.eachCell((c) => { c.border = ALL_BORDERS; c.alignment = { vertical: 'middle' }; });
     }
     if (fkRows.length === 0) shFK.addRow(['— Aucun destructeur d\'insectes sur cette période —']);
@@ -464,7 +471,7 @@ export const fieldReportService = {
     const fkPRows: { zone: string; key: string; value: number }[] = [];
     for (const r of fkRows.filter((r) => r.inclus)) for (const e of ESPECES) fkPRows.push({ zone: r.zone, key: e, value: r.counts[e] ?? 0 });
     const fkPivot     = pivotSum(fkPRows);
-    const fkZones     = [...fkPivot.keys()].sort();
+    const fkZones     = [...fkPivot.keys()].sort(compareNumeros);
     const fkColTotals: Record<string, number> = {};
     let fkGrandTotal  = 0;
 
@@ -513,7 +520,7 @@ export const fieldReportService = {
       addTitle(shG, opts.graphTitle, etats.length + 2);
 
       const pivot  = pivotCount(rows.filter((r) => r.inclus && r.etat).map((r) => ({ zone: r.zone, key: r.etat })));
-      const zones  = [...pivot.keys()].sort();
+      const zones  = [...pivot.keys()].sort(compareNumeros);
       const colTotals: Record<string, number> = {};
       let grandTotal = 0;
 
@@ -549,7 +556,7 @@ export const fieldReportService = {
     if (piegeTypes.length === 0) piegeTypes.push('MECHANICAL_TRAP');
     for (const type of piegeTypes) {
       const meta  = PIEGE_SHEETS[type];
-      const label = meta?.nom ?? typeConfig.get(type)?.label ?? type;
+      const label = typeConfig.get(type)?.designationExcel?.trim() || meta?.nom || typeConfig.get(type)?.label || type;
       const titre = meta?.titre ?? label.toLowerCase();
       await addEtatSheets({
         rows: piegeRowsByType.get(type) ?? [],

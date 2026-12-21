@@ -1624,6 +1624,10 @@ export const zoningApi = {
   deleteDevice: async (id: string) => {
     await api.delete(`/devices/${id}`);
   },
+  deleteDevicesBulk: async (ids: string[]): Promise<{ supprimes: number; retires: number }> => {
+    const { data } = await api.post('/devices/bulk-delete', { ids });
+    return data;
+  },
 
   // Types de dispositifs
   listDeviceTypes: async (all = false): Promise<DeviceTypeConfig[]> => {

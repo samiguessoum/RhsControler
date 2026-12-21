@@ -336,6 +336,31 @@ export const zoningController = {
     }
   },
 
+  // POST /api/devices/bulk-delete — suppression de plusieurs dispositifs d'un coup.
+  // Un dispositif qui a déjà des contrôles n'est pas effacé (on perdrait l'historique) : il passe « Retiré ».
+  async deleteDevicesBulk(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+      if (ids.length === 0) throw new AppError(400, 'Aucun dispositif sélectionné');
+      if (ids.length > 1000) throw new AppError(400, 'Maximum 1000 dispositifs à la fois');
+      const avecControles = await prisma.deviceControl.groupBy({ by: ['deviceId'], where: { deviceId: { in: ids } } });
+      const aRetirer = avecControles.map((c) => c.deviceId);
+      const aSupprimer = ids.filter((id) => !aRetirer.includes(id));
+      const result = await prisma.$transaction(async (tx) => {
+        const del = await tx.monitoringDevice.deleteMany({ where: { id: { in: aSupprimer } } });
+        const ret = await tx.monitoringDevice.updateMany({
+          where: { id: { in: aRetirer }, statut: { not: 'REMOVED' } },
+          data: { statut: 'REMOVED', dateRetrait: new Date() },
+        });
+        return { supprimes: del.count, retires: ret.count };
+      });
+      await createAuditLog(req.user!.id, 'DELETE', 'MonitoringDevice', ids[0], { before: { ids }, after: result });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+
   // GET /api/zoning-versions/:versionId/devices
   async listDevices(req: AuthRequest, res: Response, next: NextFunction) {
     try {
@@ -379,7 +404,7 @@ export const zoningController = {
   // POST /api/device-types
   async createDeviceType(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const { code, label, abreviation, emoji, color, mode, ordre, inclureTendances } = req.body;
+      const { code, label, abreviation, emoji, color, mode, ordre, inclureTendances, numerote, designationExcel } = req.body;
       if (!label?.trim() || !abreviation?.trim()) throw new AppError(400, 'Libellé et abréviation sont requis');
       if (mode && !DEVICE_TYPE_MODES.includes(mode)) throw new AppError(400, 'Mode invalide');
       const finalCode = toDeviceTypeCode(code?.trim() || label);
@@ -400,6 +425,8 @@ export const zoningController = {
           color: color || '#2563eb',
           mode: mode || 'APPATAGE',
           inclureTendances: inclureTendances ?? mode !== 'GOLIATH',
+          numerote: typeof numerote === 'boolean' ? numerote : mode !== 'GOLIATH',
+          designationExcel: designationExcel?.trim() || null,
           ordre: finalOrdre,
         },
       });
@@ -414,7 +441,7 @@ export const zoningController = {
   async updateDeviceType(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
-      const { label, abreviation, emoji, color, mode, actif, ordre, inclureTendances } = req.body;
+      const { label, abreviation, emoji, color, mode, actif, ordre, inclureTendances, numerote, designationExcel } = req.body;
       if (mode !== undefined && !DEVICE_TYPE_MODES.includes(mode)) throw new AppError(400, 'Mode invalide');
       const before = await prisma.deviceTypeConfig.findUnique({ where: { id } });
       if (!before) throw new AppError(404, 'Type de dispositif introuvable');
@@ -427,6 +454,8 @@ export const zoningController = {
           color,
           mode,
           inclureTendances: typeof inclureTendances === 'boolean' ? inclureTendances : undefined,
+          numerote: typeof numerote === 'boolean' ? numerote : undefined,
+          designationExcel: designationExcel !== undefined ? designationExcel?.trim() || null : undefined,
           actif,
           ordre,
         },
@@ -504,7 +533,7 @@ export const zoningController = {
         { header: 'Zone *', key: 'zone', width: 25 },
         { header: 'Étage / Niveau', key: 'etage', width: 18 },
         { header: 'Type *', key: 'type', width: 24 },
-        { header: 'Numéro *', key: 'numero', width: 12 },
+        { header: 'Numéro * (vide pour Goliath, Tornado…)', key: 'numero', width: 16 },
         { header: 'Nom libre', key: 'nom', width: 20 },
         { header: 'Notes', key: 'notes', width: 30 },
       ];
@@ -569,7 +598,8 @@ export const zoningController = {
         const numero = String(row.getCell(4).value ?? '').trim();
         const nom = String(row.getCell(5).value ?? '').trim();
         const notes = String(row.getCell(6).value ?? '').trim();
-        if (zone && type && numero) rows.push({ line: i, zone, etage, type, numero, nom, notes });
+        // Numéro vide accepté : complété plus bas pour les types sans numéro (Goliath, Tornado…)
+        if (zone && type) rows.push({ line: i, zone, etage, type, numero, nom, notes });
       });
 
       // Type accepté par code ou par libellé (insensible à la casse)
@@ -592,11 +622,31 @@ export const zoningController = {
       const skipped: { line: number; reason: string }[] = [];
       const toCreate: (Row & { deviceType: string })[] = [];
 
+      const nonNumerotes = new Set(deviceTypes.filter((t) => !t.numerote).map((t) => t.code));
+      const prochainInterne = new Map<string, number>();
+      const numeroInterne = (type: string) => {
+        if (!prochainInterne.has(type)) {
+          const max = existingDevices.filter((d) => d.type === type)
+            .reduce((m, d) => Math.max(m, parseInt(d.displayNumber, 10) || 0), 0);
+          prochainInterne.set(type, max + 1);
+        }
+        const n = prochainInterne.get(type)!;
+        prochainInterne.set(type, n + 1);
+        return String(n).padStart(2, '0');
+      };
+
       for (const row of rows) {
         const deviceType = typeMap.get(normalize(row.type));
         if (!deviceType) {
           skipped.push({ line: row.line, reason: `type inconnu « ${row.type} »` });
           continue;
+        }
+        if (!row.numero) {
+          if (!nonNumerotes.has(deviceType)) {
+            skipped.push({ line: row.line, reason: `numéro manquant pour ${row.type}` });
+            continue;
+          }
+          row.numero = numeroInterne(deviceType);
         }
         const key = `${deviceType}\u0000${row.numero}`;
         if (takenKeys.has(key)) {

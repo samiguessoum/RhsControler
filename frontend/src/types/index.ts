@@ -2192,6 +2192,8 @@ export interface DeviceTypeConfig {
   color: string;
   mode: DeviceTypeMode;
   inclureTendances: boolean; // false : hors statistiques / graphes des rapports
+  numerote?: boolean; // false : aucun numéro affiché (Goliath, Tornado…)
+  designationExcel?: string | null; // nom utilisé dans les rapports Excel
   actif: boolean;
   ordre: number;
   devicesCount?: number;

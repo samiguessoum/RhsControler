@@ -497,7 +497,7 @@ function ProduitsTerrain() {
 
 // ── Types de dispositifs du zoning ────────────────────────────
 
-const EMPTY_DEVICE_TYPE_FORM = { label: '', code: '', abreviation: '', emoji: '', color: '#2563eb', mode: 'APPATAGE' as DeviceTypeMode, inclureTendances: true };
+const EMPTY_DEVICE_TYPE_FORM = { label: '', code: '', abreviation: '', emoji: '', color: '#2563eb', mode: 'APPATAGE' as DeviceTypeMode, inclureTendances: true, numerote: true, designationExcel: '' };
 
 function DispositifsZoning() {
   const qc = useQueryClient();
@@ -521,13 +521,13 @@ function DispositifsZoning() {
 
   const openEdit = (t: DeviceTypeConfig) => {
     setEditing(t);
-    setForm({ label: t.label, code: t.code, abreviation: t.abreviation, emoji: t.emoji ?? '', color: t.color, mode: t.mode, inclureTendances: t.inclureTendances });
+    setForm({ label: t.label, code: t.code, abreviation: t.abreviation, emoji: t.emoji ?? '', color: t.color, mode: t.mode, inclureTendances: t.inclureTendances, numerote: t.numerote !== false, designationExcel: t.designationExcel ?? '' });
     setDialogOpen(true);
   };
 
   const saveMutation = useMutation({
     mutationFn: () => {
-      const payload = { label: form.label.trim(), abreviation: form.abreviation.trim(), emoji: form.emoji.trim(), color: form.color, mode: form.mode, inclureTendances: form.inclureTendances };
+      const payload = { label: form.label.trim(), abreviation: form.abreviation.trim(), emoji: form.emoji.trim(), color: form.color, mode: form.mode, inclureTendances: form.inclureTendances, numerote: form.numerote, designationExcel: form.designationExcel.trim() || null };
       return editing
         ? zoningApi.updateDeviceType(editing.id, payload)
         : zoningApi.createDeviceType({ ...payload, code: form.code.trim() || undefined });
@@ -613,6 +613,8 @@ function DispositifsZoning() {
                       <span className="text-sm font-medium text-gray-800 truncate">{t.label}</span>
                       {!t.actif && <Badge variant="outline" className="text-xs">Inactif</Badge>}
                       {!t.inclureTendances && <Badge variant="outline" className="text-xs">Hors tendances</Badge>}
+                      {t.numerote === false && <Badge variant="outline" className="text-xs">Sans numéro</Badge>}
+                      {t.designationExcel && <Badge variant="outline" className="text-xs">Excel : {t.designationExcel}</Badge>}
                     </div>
                     <div className="text-xs text-gray-500 truncate">
                       <span className="font-mono">{t.code}</span> · {DEVICE_TYPE_MODE_LABELS[t.mode]} · {t.devicesCount ?? 0} dispositif{(t.devicesCount ?? 0) > 1 ? 's' : ''}
@@ -710,7 +712,7 @@ function DispositifsZoning() {
                   value={form.mode}
                   onValueChange={(v) =>
                     // À la création, un type Goliath est proposé hors tendances par défaut
-                    setForm((f) => ({ ...f, mode: v as DeviceTypeMode, ...(editing ? {} : { inclureTendances: v !== 'GOLIATH' }) }))
+                    setForm((f) => ({ ...f, mode: v as DeviceTypeMode, ...(editing ? {} : { inclureTendances: v !== 'GOLIATH', numerote: v !== 'GOLIATH' }) }))
                   }
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -734,6 +736,29 @@ function DispositifsZoning() {
                   Décoché : le type reste dans le zoning et la fiche terrain, mais n'entre pas dans les statistiques ni les graphes.
                 </p>
               </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="dt-numerote"
+                checked={form.numerote}
+                onCheckedChange={(v) => setForm((f) => ({ ...f, numerote: v === true }))}
+              />
+              <div>
+                <Label htmlFor="dt-numerote" className="cursor-pointer">Dispositifs numérotés</Label>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Décoché (ex. Goliath, Tornado) : aucun numéro n'est demandé ni affiché ; le dispositif est repéré par sa zone.
+                </p>
+              </div>
+            </div>
+            <div>
+              <Label htmlFor="dt-excel">Désignation Excel</Label>
+              <Input
+                id="dt-excel"
+                value={form.designationExcel}
+                onChange={(e) => setForm((f) => ({ ...f, designationExcel: e.target.value }))}
+                placeholder={form.label || 'ex: Boite'}
+              />
+              <p className="text-xs text-gray-400 mt-1">Nom écrit dans les rapports Excel (colonne « Type », nom de feuille). Vide : le libellé est utilisé.</p>
             </div>
             <div>
               <Label htmlFor="dt-code">Code {editing ? '' : '(optionnel)'}</Label>

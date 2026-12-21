@@ -39,7 +39,7 @@ import type {
   FICheckCategory,
 } from '@/types';
 import { useAuthStore } from '@/store/auth.store';
-import { useDeviceTypes } from '@/lib/deviceTypes';
+import { useDeviceTypes, estNumerote, compareNumeros } from '@/lib/deviceTypes';
 
 // ─── Constantes ────────────────────────────────────────────────────────────
 
@@ -392,10 +392,7 @@ export function FieldInterventionDetailPage() {
       config: deviceTypes.get(type),
       devices: allDevices
         .filter((d) => d.type === type)
-        .sort((a, b) => {
-          const na = parseInt(a.displayNumber, 10), nb = parseInt(b.displayNumber, 10);
-          return !isNaN(na) && !isNaN(nb) ? na - nb : a.displayNumber.localeCompare(b.displayNumber);
-        }),
+        .sort((a, b) => compareNumeros(a.displayNumber, b.displayNumber)),
     })).filter((g) => g.devices.length > 0);
   }, [zones, deviceTypes]);
 
@@ -442,7 +439,9 @@ export function FieldInterventionDetailPage() {
           </div>
           {/* Numéro */}
           <div className="flex-1 min-w-0">
-            <div className="text-4xl font-black text-gray-800 leading-none">#{device.displayNumber}</div>
+            <div className="text-4xl font-black text-gray-800 leading-none">
+              {estNumerote(typeConfig) ? `#${device.displayNumber}` : <span className="text-2xl">{typeConfig.label}</span>}
+            </div>
             {device.nom && <div className="text-sm text-gray-500 mt-1 truncate">{device.nom}</div>}
             <div className="mt-2">
               <span className="inline-flex items-center gap-1 bg-gray-800 text-white text-xs font-semibold px-2.5 py-1 rounded-full">
@@ -959,14 +958,13 @@ export function FieldInterventionDetailPage() {
                   <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">État actuel par dispositif</p>
                   <div className="space-y-1">
                     {[...auditData.controls]
-                      .sort((a: any, b: any) => {
-                        const na = parseInt(a.device?.displayNumber, 10), nb = parseInt(b.device?.displayNumber, 10);
-                        return !isNaN(na) && !isNaN(nb) ? na - nb : 0;
-                      })
+                      .sort((a: any, b: any) => compareNumeros(a.device?.displayNumber, b.device?.displayNumber))
                       .map((ctrl: any) => (
                         <div key={ctrl.id} className="flex items-center justify-between gap-2 py-1.5 border-b last:border-0 text-sm">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-medium shrink-0">#{ctrl.device?.displayNumber}</span>
+                            <span className="font-medium shrink-0">
+                              {estNumerote(deviceTypes.get(ctrl.device?.type)) ? `#${ctrl.device?.displayNumber}` : deviceTypes.get(ctrl.device?.type).label}
+                            </span>
                             <span className="text-gray-500 truncate text-xs">{ctrl.device?.nom || ''}</span>
                             {ctrl.statusCode && (
                               <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 text-xs font-bold shrink-0">

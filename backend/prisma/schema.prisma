@@ -2052,6 +2052,8 @@ model DeviceTypeConfig {
   color       String   @default("#2563eb") // Couleur hex
   mode        String   @default("APPATAGE")
   inclureTendances Boolean @default(true) // false : hors statistiques / graphes des rapports (ex. Goliath)
+  numerote    Boolean  @default(true) // false : pas de numéro affiché (Goliath, Tornado…) — un numéro interne reste stocké
+  designationExcel String? // nom utilisé dans les rapports Excel (sinon le libellé)
   actif       Boolean  @default(true)
   ordre       Int      @default(0)
   createdAt   DateTime @default(now())

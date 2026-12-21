@@ -28,6 +28,8 @@ import {
   MessageSquareWarning,
   CheckCheck,
   Pencil,
+  ListChecks,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -62,7 +64,8 @@ import {
 } from '@/components/ui/select';
 import api, { zoningApi, fieldInterventionsApi, fieldReportsApi, interventionsApi, reclamationsApi } from '@/services/api';
 import { formatDate, cn } from '@/lib/utils';
-import { useDeviceTypes } from '@/lib/deviceTypes';
+import { useDeviceTypes, estNumerote, compareNumeros } from '@/lib/deviceTypes';
+import { Checkbox } from '@/components/ui/checkbox';
 import type {
   Site,
   ZoningVersion,
@@ -463,6 +466,32 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
     versions.find((v) => v.statut === 'ACTIVE')?.id ?? versions[0]?.id ?? null
   );
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  // Sélection multiple de dispositifs (suppression groupée)
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const deviceTypesAll = useDeviceTypes();
+  const toggleSelection = (ids: string[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  const quitterSelection = () => { setSelectMode(false); setSelected(new Set()); };
+
+  const bulkDeleteMut = useMutation({
+    mutationFn: () => zoningApi.deleteDevicesBulk([...selected]),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['zoning-version', selectedVersionId] });
+      setConfirmBulkDelete(false);
+      quitterSelection();
+      const parts = [];
+      if (r.supprimes) parts.push(`${r.supprimes} supprimé(s)`);
+      if (r.retires) parts.push(`${r.retires} passé(s) en « Retiré » (ils ont déjà des contrôles)`);
+      toast.success(parts.join(' · ') || 'Aucun changement');
+    },
+    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la suppression'),
+  });
 
   const { data: versionRaw } = useQuery({
     queryKey: ['zoning-version', selectedVersionId],
@@ -554,7 +583,7 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
             {versions.map((v) => (
               <button
                 key={v.id}
-                onClick={() => setSelectedVersionId(v.id)}
+                onClick={() => { setSelectedVersionId(v.id); quitterSelection(); }}
                 className={cn(
                   'w-full text-left p-3 rounded-lg border transition-colors',
                   selectedVersionId === v.id
@@ -590,8 +619,43 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
                       {version.notes && (
                         <p className="text-sm text-gray-500 mt-1">{version.notes}</p>
                       )}
+                      {/* Résumé : nombre de zones et de dispositifs actifs par type */}
+                      {(() => {
+                        const actifs = (version.zones ?? []).flatMap((z) => z.devices ?? []).filter((d) => d.statut !== 'REMOVED');
+                        const parType = new globalThis.Map<string, number>();
+                        actifs.forEach((d) => parType.set(d.type, (parType.get(d.type) ?? 0) + 1));
+                        const types = [...parType.entries()].sort((a, b) => deviceTypesAll.get(a[0]).ordre - deviceTypesAll.get(b[0]).ordre);
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                            <span className="text-xs text-gray-500 mr-1">
+                              {(version.zones ?? []).length} zone{(version.zones ?? []).length > 1 ? 's' : ''} · {actifs.length} dispositif{actifs.length > 1 ? 's' : ''}
+                            </span>
+                            {types.map(([code, n]) => {
+                              const dt = deviceTypesAll.get(code);
+                              return (
+                                <span key={code} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs"
+                                  style={{ backgroundColor: `${dt.color}14`, borderColor: `${dt.color}55`, color: dt.color }}>
+                                  {dt.emoji && <span>{dt.emoji}</span>}
+                                  <span className="font-semibold">{n}</span>
+                                  <span className="text-gray-700">{dt.label}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {(version.zones ?? []).some((z) => (z.devices ?? []).length > 0) && (
+                        <Button
+                          size="sm"
+                          variant={selectMode ? 'default' : 'outline'}
+                          onClick={() => (selectMode ? quitterSelection() : setSelectMode(true))}
+                        >
+                          <ListChecks className="h-3.5 w-3.5 mr-1" />
+                          {selectMode ? 'Terminer la sélection' : 'Sélectionner'}
+                        </Button>
+                      )}
                       {version.statut === 'DRAFT' && (
                         <Button
                           size="sm"
@@ -637,7 +701,15 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
                             return acc;
                           }, {} as Partial<Record<DeviceType, number>>);
                         return version.zones.map((zone) => (
-                          <ZoneCard key={zone.id} zone={zone} versionId={version.id} maxByType={maxByType} />
+                          <ZoneCard
+                            key={zone.id}
+                            zone={zone}
+                            versionId={version.id}
+                            maxByType={maxByType}
+                            selectMode={selectMode}
+                            selected={selected}
+                            onToggle={toggleSelection}
+                          />
                         ));
                       })()}
                     </div>
@@ -653,6 +725,44 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
           </div>
         </div>
       )}
+
+      {/* Barre d'actions de la sélection multiple */}
+      {selectMode && (
+        <div className="sticky bottom-4 z-20 mx-auto flex w-fit items-center gap-3 rounded-full border bg-white px-4 py-2 shadow-lg">
+          <span className="text-sm font-medium">
+            {selected.size} dispositif{selected.size > 1 ? 's' : ''} sélectionné{selected.size > 1 ? 's' : ''}
+          </span>
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={selected.size === 0 || bulkDeleteMut.isPending}
+            onClick={() => setConfirmBulkDelete(true)}
+          >
+            <Trash2 className="h-3.5 w-3.5 mr-1" /> Supprimer
+          </Button>
+          <Button size="sm" variant="ghost" onClick={quitterSelection}>
+            <X className="h-3.5 w-3.5 mr-1" /> Annuler
+          </Button>
+        </div>
+      )}
+
+      <AlertDialog open={confirmBulkDelete} onOpenChange={setConfirmBulkDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer {selected.size} dispositif{selected.size > 1 ? 's' : ''} ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Les dispositifs sans historique sont supprimés définitivement. Ceux qui ont déjà été contrôlés
+              passent en « Retiré » pour garder leur historique dans les rapports.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={() => bulkDeleteMut.mutate()}>
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Import dialog */}
       <Dialog open={showImportDialog} onOpenChange={(o) => { if (!o) { setShowImportDialog(false); setImportFile(null); } }}>
@@ -783,10 +893,16 @@ function ZoneCard({
   zone,
   versionId,
   maxByType,
+  selectMode = false,
+  selected,
+  onToggle,
 }: {
   zone: Zone;
   versionId: string;
   maxByType: Partial<Record<DeviceType, number>>;
+  selectMode?: boolean;
+  selected?: Set<string>;
+  onToggle?: (ids: string[], on: boolean) => void;
 }) {
   const qc = useQueryClient();
   const [showAddDevice, setShowAddDevice] = useState(false);
@@ -800,6 +916,8 @@ function ZoneCard({
   const [addType, setAddType] = useState<DeviceType>('');
   const selectedAddType = addType || deviceTypes.activeTypes[0]?.code || '';
   const [addQty, setAddQty] = useState(1);
+  // Premier numéro saisi à la création (vide = numéro suivant proposé automatiquement)
+  const [addStart, setAddStart] = useState('');
   const [addNom, setAddNom] = useState('');
   const [addNotes, setAddNotes] = useState('');
 
@@ -811,11 +929,10 @@ function ZoneCard({
   const addDevicesMut = useMutation({
     mutationFn: async () => {
       if (!selectedAddType) throw new Error('Aucun type de dispositif actif');
-      const start = (maxByType[selectedAddType] ?? 0) + 1;
       // Un seul appel : tous les dispositifs sont créés, ou aucun
       await zoningApi.createDevicesBulk(zone.id, {
         type: selectedAddType,
-        displayNumbers: Array.from({ length: addQty }, (_, i) => String(start + i).padStart(2, '0')),
+        displayNumbers: numerosPrevus,
         nom: addNom || null,
         notes: addNotes || null,
         statut: 'ACTIVE',
@@ -825,6 +942,7 @@ function ZoneCard({
       invalidate();
       setShowAddDevice(false);
       setAddQty(1);
+      setAddStart('');
       setAddNom('');
       setAddNotes('');
       toast.success(addQty === 1 ? 'Dispositif ajouté' : `${addQty} dispositifs ajoutés`);
@@ -875,25 +993,43 @@ function ZoneCard({
     onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la suppression de la zone'),
   });
 
-  const devices = [...(zone.devices ?? [])].sort((a, b) => {
-    const na = parseInt(a.displayNumber, 10);
-    const nb = parseInt(b.displayNumber, 10);
-    if (!isNaN(na) && !isNaN(nb)) return na - nb;
-    return a.displayNumber.localeCompare(b.displayNumber);
-  });
+  // Par type (ordre des paramètres), puis numéro croissant (2 avant 10)
+  const devices = [...(zone.devices ?? [])].sort((a, b) =>
+    deviceTypes.get(a.type).ordre - deviceTypes.get(b.type).ordre || compareNumeros(a.displayNumber, b.displayNumber));
 
-  // Numéros prévus pour le prochain ajout
-  const startNum = (maxByType[selectedAddType] ?? 0) + 1;
-  const endNum = startNum + addQty - 1;
-  const preview = addQty === 1 ? `#${String(startNum).padStart(2, '0')}` : `#${String(startNum).padStart(2, '0')} → #${String(endNum).padStart(2, '0')}`;
+  // Numéros prévus pour le prochain ajout : à partir du numéro saisi, ou du suivant disponible
+  const addTypeNumerote = estNumerote(deviceTypes.get(selectedAddType));
+  const suggestion = String((maxByType[selectedAddType] ?? 0) + 1).padStart(2, '0');
+  const startSaisi = addTypeNumerote ? addStart.trim() : '';
+  const startTexte = /^\d+$/.test(startSaisi) ? startSaisi : suggestion;
+  const largeur = Math.max(2, startTexte.length);
+  const startNum = parseInt(startTexte, 10);
+  const numerosPrevus = Array.from({ length: addQty }, (_, i) => String(startNum + i).padStart(largeur, '0'));
+  const startInvalide = addTypeNumerote && startSaisi !== '' && !/^\d+$/.test(startSaisi);
+  const preview = addQty === 1 ? `#${numerosPrevus[0]}` : `#${numerosPrevus[0]} → #${numerosPrevus[numerosPrevus.length - 1]}`;
+  const idsZone = devices.map((d) => d.id);
+  const nbSelZone = idsZone.filter((id) => selected?.has(id)).length;
 
   return (
     <div className="border rounded-lg p-4">
       <div className="flex items-start justify-between mb-3">
-        <div>
-          <h3 className="font-medium">{zone.nom}</h3>
+        <div className="flex items-start gap-2">
+          {selectMode && devices.length > 0 && (
+            <Checkbox
+              className="mt-1"
+              checked={nbSelZone === 0 ? false : nbSelZone === devices.length ? true : 'indeterminate'}
+              onCheckedChange={(v) => onToggle?.(idsZone, v === true)}
+              aria-label={`Tout sélectionner dans ${zone.nom}`}
+            />
+          )}
+          <div>
+          <h3 className="font-medium">
+            {zone.nom}
+            <span className="ml-2 text-xs font-normal text-gray-400">{devices.length} dispositif{devices.length > 1 ? 's' : ''}</span>
+          </h3>
           {zone.etage && <p className="text-xs text-gray-500">{zone.etage}</p>}
           {zone.description && <p className="text-xs text-gray-400">{zone.description}</p>}
+          </div>
         </div>
         <div className="flex items-center gap-1">
           <Button
@@ -925,22 +1061,30 @@ function ZoneCard({
       </div>
 
       {devices.length > 0 ? (
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
           {devices.map((device) => {
             const dt = deviceTypes.get(device.type);
+            const estSel = !!selected?.has(device.id);
             return (
             <button
               key={device.id}
               onClick={() => {
+                if (selectMode) { onToggle?.([device.id], !estSel); return; }
                 setEditForm({ displayNumber: device.displayNumber, nom: device.nom ?? '', notes: device.notes ?? '', statut: device.statut });
                 setEditDevice(device);
               }}
-              className="flex items-center gap-2 p-2 rounded border text-xs text-left hover:opacity-80 transition-opacity"
+              className={cn(
+                'flex items-center gap-2 p-2 rounded border text-xs text-left hover:opacity-80 transition-all',
+                device.statut === 'REMOVED' && 'opacity-50 line-through',
+                estSel && 'ring-2 ring-blue-500 ring-offset-1',
+              )}
               style={{ backgroundColor: `${dt.color}1a`, borderColor: `${dt.color}55`, color: dt.color }}
+              title={device.nom || device.notes || undefined}
             >
+              {selectMode && <Checkbox checked={estSel} className="pointer-events-none h-3.5 w-3.5" tabIndex={-1} />}
               {dt.emoji ? <span className="shrink-0 leading-none">{dt.emoji}</span> : <Bug className="h-3 w-3 shrink-0" />}
-              <span className="font-medium">#{device.displayNumber}</span>
-              <span className="truncate flex-1 text-gray-800">{dt.label}</span>
+              {estNumerote(dt) && <span className="font-semibold">#{device.displayNumber}</span>}
+              <span className="truncate flex-1 text-gray-800">{device.nom || dt.label}</span>
               <span className={cn('px-1 rounded text-xs', DEVICE_STATUT_COLORS[device.statut])}>
                 {device.statut === 'ACTIVE' ? '●' : device.statut === 'REMOVED' ? '✕' : '○'}
               </span>
@@ -953,7 +1097,7 @@ function ZoneCard({
       )}
 
       {/* ── Add device dialog ── */}
-      <Dialog open={showAddDevice} onOpenChange={(o) => { if (!o) { setShowAddDevice(false); setAddQty(1); setAddNom(''); setAddNotes(''); } }}>
+      <Dialog open={showAddDevice} onOpenChange={(o) => { if (!o) { setShowAddDevice(false); setAddQty(1); setAddStart(''); setAddNom(''); setAddNotes(''); } }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Ajouter des dispositifs — {zone.nom}</DialogTitle>
@@ -971,21 +1115,37 @@ function ZoneCard({
               </Select>
               <p className="text-xs text-muted-foreground">Les types se gèrent dans Paramètres → Dispositifs.</p>
             </div>
-            <div className="space-y-1">
-              <Label>Quantité</Label>
-              <div className="flex items-center gap-3">
+            <div className={cn('grid gap-3', addTypeNumerote ? 'grid-cols-2' : 'grid-cols-1')}>
+              <div className="space-y-1">
+                <Label>Quantité</Label>
                 <Input
                   type="number"
                   min={1}
                   value={addQty}
                   onChange={(e) => setAddQty(Math.max(1, parseInt(e.target.value) || 1))}
-                  className="w-24"
                 />
-                <span className="text-sm text-muted-foreground">
-                  Sera numéroté <span className="font-medium text-foreground">{preview}</span>
-                </span>
               </div>
+              {addTypeNumerote && (
+                <div className="space-y-1">
+                  <Label>Premier numéro</Label>
+                  <Input
+                    inputMode="numeric"
+                    placeholder={suggestion}
+                    value={addStart}
+                    onChange={(e) => setAddStart(e.target.value)}
+                    className={cn(startInvalide && 'border-red-400')}
+                  />
+                </div>
+              )}
             </div>
+            <p className="text-sm text-muted-foreground -mt-2">
+              {addTypeNumerote ? (
+                startInvalide ? <span className="text-red-600">Le numéro ne doit contenir que des chiffres.</span>
+                  : <>Sera numéroté <span className="font-medium text-foreground">{preview}</span>{!addStart.trim() && ' (suite des numéros existants)'}</>
+              ) : (
+                'Ce type de dispositif n\'a pas de numéro : il sera repéré par sa zone.'
+              )}
+            </p>
             <div className="space-y-1">
               <Label>Nom libre <span className="text-muted-foreground text-xs">(optionnel)</span></Label>
               <Input placeholder="Ex: près de l'entrée…" value={addNom} onChange={(e) => setAddNom(e.target.value)} />
@@ -997,7 +1157,7 @@ function ZoneCard({
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowAddDevice(false)}>Annuler</Button>
-            <Button onClick={() => addDevicesMut.mutate()} disabled={addDevicesMut.isPending || !selectedAddType}>
+            <Button onClick={() => addDevicesMut.mutate()} disabled={addDevicesMut.isPending || !selectedAddType || startInvalide}>
               {addDevicesMut.isPending ? 'Ajout…' : addQty === 1 ? 'Ajouter' : `Ajouter ${addQty}`}
             </Button>
           </DialogFooter>
@@ -1008,13 +1168,18 @@ function ZoneCard({
       <Dialog open={!!editDevice} onOpenChange={(o) => { if (!o) setEditDevice(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Modifier — {editDevice ? deviceTypes.get(editDevice.type).label : ''} #{editDevice?.displayNumber}</DialogTitle>
+            <DialogTitle>
+              Modifier — {editDevice ? deviceTypes.get(editDevice.type).label : ''}
+              {editDevice && estNumerote(deviceTypes.get(editDevice.type)) ? ` #${editDevice.displayNumber}` : ''}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-1">
-              <Label>Numéro</Label>
-              <Input value={editForm.displayNumber} onChange={(e) => setEditForm((f) => ({ ...f, displayNumber: e.target.value }))} />
-            </div>
+            {editDevice && estNumerote(deviceTypes.get(editDevice.type)) && (
+              <div className="space-y-1">
+                <Label>Numéro</Label>
+                <Input value={editForm.displayNumber} onChange={(e) => setEditForm((f) => ({ ...f, displayNumber: e.target.value }))} />
+              </div>
+            )}
             <div className="space-y-1">
               <Label>Nom libre</Label>
               <Input value={editForm.nom} onChange={(e) => setEditForm((f) => ({ ...f, nom: e.target.value }))} />

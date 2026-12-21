@@ -533,6 +533,7 @@ router.post('/zones/:zoneId/devices', authMiddleware, canDo('manageInterventions
 router.post('/zones/:zoneId/devices/bulk', authMiddleware, canDo('manageInterventions'), zoningController.createDevicesBulk);
 router.patch('/devices/:id', authMiddleware, canDo('manageInterventions'), zoningController.updateDevice);
 router.delete('/devices/:id', authMiddleware, canDo('manageInterventions'), zoningController.deleteDevice);
+router.post('/devices/bulk-delete', authMiddleware, canDo('manageInterventions'), zoningController.deleteDevicesBulk);
 
 // Zones
 router.post('/zoning-versions/:versionId/zones', authMiddleware, canDo('manageInterventions'), zoningController.createZone);
