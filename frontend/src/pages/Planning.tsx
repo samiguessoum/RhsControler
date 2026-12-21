@@ -115,6 +115,7 @@ import {
   commerceApi,
   rhApi,
   bonCommandeApi,
+  contratsApi,
 } from '@/services/api';
 import { cn, formatDate, getStatutColor, getStatutLabel, libelleAvenant } from '@/lib/utils';
 import { bcCouvreSite } from '@/lib/bc';
@@ -2401,9 +2402,19 @@ function AttestationBodyDialog({
   );
 }
 
-// ============ CREATE INTERVENTION DIALOG (Hors contrat) ============
-// Types d'intervention disponibles pour création manuelle (hors contrat)
-type InterventionHorsContratType = 'RECLAMATION' | 'PREMIERE_VISITE' | 'DEPLACEMENT_COMMERCIAL';
+// ============ CREATE INTERVENTION DIALOG ============
+// Types d'intervention créables depuis l'agenda : opérations et visites de contrôle (rattachées à un contrat)
+// et interventions hors contrat
+type InterventionHorsContratType = 'OPERATION' | 'CONTROLE' | 'RECLAMATION' | 'PREMIERE_VISITE' | 'DEPLACEMENT_COMMERCIAL';
+const TYPES_CONTRAT: InterventionHorsContratType[] = ['OPERATION', 'CONTROLE'];
+
+export type CreateInterventionInitial = {
+  type?: InterventionHorsContratType;
+  clientId?: string;
+  contratId?: string;
+  bonCommandeId?: string;
+  datePrevue?: string;
+};
 
 const INTERVENTION_TYPES_CONFIG: Record<InterventionHorsContratType, {
   label: string;
@@ -2412,6 +2423,20 @@ const INTERVENTION_TYPES_CONFIG: Record<InterventionHorsContratType, {
   color: string;
   bgColor: string;
 }> = {
+  'OPERATION': {
+    label: 'Opération (OP)',
+    description: 'Opération de traitement, rattachée à un contrat du client',
+    icon: '🧴',
+    color: 'text-blue-800',
+    bgColor: 'bg-blue-50 border-blue-200',
+  },
+  'CONTROLE': {
+    label: 'Visite de contrôle (VC)',
+    description: 'Visite de contrôle des dispositifs, rattachée à un contrat du client',
+    icon: '🔍',
+    color: 'text-teal-800',
+    bgColor: 'bg-teal-50 border-teal-200',
+  },
   'RECLAMATION': {
     label: 'Réclamation',
     description: 'Intervention urgente suite à un problème client',
@@ -2445,6 +2470,7 @@ function CreateInterventionDialog({
   congesActifs = [],
   onSubmit,
   isPending,
+  initial,
 }: {
   open: boolean;
   onClose: () => void;
@@ -2455,10 +2481,15 @@ function CreateInterventionDialog({
   congesActifs?: Pick<Conge, 'employeId' | 'dateDebut' | 'dateFin'>[];
   onSubmit: (data: CreateInterventionInput) => void;
   isPending: boolean;
+  initial?: CreateInterventionInitial | null;
 }) {
+  const navigate = useNavigate();
   const [clientId, setClientId] = useState('');
   const [siteId, setSiteId] = useState('');
-  const [interventionType, setInterventionType] = useState<InterventionHorsContratType>('RECLAMATION');
+  const [interventionType, setInterventionType] = useState<InterventionHorsContratType>('OPERATION');
+  const [contratId, setContratId] = useState('');
+  const [clientContrats, setClientContrats] = useState<{ id: string; libelle: string; siteIds: string[] }[]>([]);
+  const estTypeContrat = TYPES_CONTRAT.includes(interventionType);
   const [prestation, setPrestation] = useState('');
   const [datePrevue, setDatePrevue] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [heureDebut, setHeureDebut] = useState('');
@@ -2486,7 +2517,7 @@ function CreateInterventionDialog({
       setBonCommandeId('');
       return;
     }
-    setBonCommandeId('');
+    setBonCommandeId(initial?.clientId === clientId && initial?.bonCommandeId ? initial.bonCommandeId : '');
     bonCommandeApi
       .list({ clientId, actif: true })
       .then((res: any) => {
@@ -2504,6 +2535,35 @@ function CreateInterventionDialog({
       })
       .catch(() => setClientBcs([]));
   }, [clientId]);
+
+  // Contrats actifs du client (pour rattacher une OP / VC)
+  useEffect(() => {
+    if (!clientId) { setClientContrats([]); setContratId(''); return; }
+    contratsApi
+      .list({ clientId, statut: 'ACTIF', limit: 100 })
+      .then(({ contrats }) => {
+        const liste = (contrats ?? []).map((c: any) => ({
+          id: c.id,
+          libelle: c.nom || c.refExterne || `Contrat ${c.type === 'PONCTUEL' ? 'ponctuel' : 'annuel'}${c.numeroBonCommande ? ` — BC ${c.numeroBonCommande}` : ''} (${format(parseISO(c.dateDebut), 'dd/MM/yyyy')})`,
+          siteIds: (c.contratSites ?? []).map((cs: any) => cs.siteId),
+        }));
+        setClientContrats(liste);
+        setContratId((prev) => {
+          if (initial?.clientId === clientId && initial?.contratId && liste.some((c) => c.id === initial.contratId)) return initial.contratId;
+          if (liste.some((c) => c.id === prev)) return prev;
+          return liste.length === 1 ? liste[0].id : '';
+        });
+      })
+      .catch(() => setClientContrats([]));
+  }, [clientId]);
+
+  // Pré-remplissage (depuis un bon de commande, un lien…)
+  useEffect(() => {
+    if (!open || !initial) return;
+    if (initial.type) setInterventionType(initial.type);
+    if (initial.clientId) setClientId(initial.clientId);
+    if (initial.datePrevue) setDatePrevue(initial.datePrevue);
+  }, [open, initial]);
 
   // Fetch last notes when client or site changes
   useEffect(() => {
@@ -2540,7 +2600,9 @@ function CreateInterventionDialog({
   const resetForm = () => {
     setClientId('');
     setSiteId('');
-    setInterventionType('RECLAMATION');
+    setInterventionType('OPERATION');
+    setContratId('');
+    setClientContrats([]);
     setPrestation('');
     setDatePrevue(format(new Date(), 'yyyy-MM-dd'));
     setHeureDebut('');
@@ -2568,8 +2630,14 @@ function CreateInterventionDialog({
       if (duree < 0) duree += 24 * 60; // Handle crossing midnight
     }
 
+    if (estTypeContrat && !contratId) {
+      toast.error('Choisissez le contrat de cette opération, ou créez d\'abord le contrat');
+      return;
+    }
+
     onSubmit({
       clientId,
+      contratId: estTypeContrat ? contratId : undefined,
       siteId: siteId || undefined,
       type: interventionType,
       prestation: prestation || undefined,
@@ -2599,7 +2667,7 @@ function CreateInterventionDialog({
             <Plus className="h-5 w-5" />
             Nouvelle intervention
           </DialogTitle>
-          <DialogDescription>Créer une intervention hors contrat</DialogDescription>
+          <DialogDescription>Opération ou visite de contrôle d'un contrat, ou intervention hors contrat</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -2616,7 +2684,7 @@ function CreateInterventionDialog({
                     type="button"
                     onClick={() => {
                       setInterventionType(type);
-                      if (type !== 'RECLAMATION') setPrestation('');
+                      if (type !== 'RECLAMATION' && type !== 'OPERATION') setPrestation('');
                     }}
                     className={cn(
                       'p-2 rounded-md border text-center transition-all',
@@ -2677,6 +2745,43 @@ function CreateInterventionDialog({
             </div>
           )}
 
+          {/* Contrat (OP / VC) */}
+          {estTypeContrat && clientId && (
+            <div className="space-y-2">
+              <Label>Contrat *</Label>
+              {clientContrats.length > 0 ? (
+                <Select value={contratId} onValueChange={setContratId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Sélectionner le contrat" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {clientContrats
+                      .filter((c) => !siteId || c.siteIds.length === 0 || c.siteIds.includes(siteId) || c.id === contratId)
+                      .map((c) => (
+                        <SelectItem key={c.id} value={c.id}>{c.libelle}</SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-2">
+                  Ce client n'a aucun contrat actif.
+                </p>
+              )}
+              <button
+                type="button"
+                className="text-xs text-blue-600 hover:underline"
+                onClick={() => {
+                  const q = new URLSearchParams({ nouveau: '1', clientId });
+                  if (bonCommandeId) q.set('bcId', bonCommandeId);
+                  onClose();
+                  navigate(`/contrats?${q.toString()}`);
+                }}
+              >
+                + Nouveau contrat pour ce client (le planning des opérations est généré à la création)
+              </button>
+            </div>
+          )}
+
           {/* Bon de commande */}
           {clientBcs.length > 0 && (
             <div className="space-y-2">
@@ -2721,7 +2826,7 @@ function CreateInterventionDialog({
             </div>
           )}
 
-          {interventionType === 'RECLAMATION' && (
+          {(interventionType === 'RECLAMATION' || interventionType === 'OPERATION') && (
             <div className="space-y-2">
               <Label>Prestation</Label>
               <Select value={prestation} onValueChange={setPrestation}>
@@ -3415,6 +3520,22 @@ export function PlanningPage() {
 
   // Dialog states
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [createInitial, setCreateInitial] = useState<CreateInterventionInitial | null>(null);
+  // Lien « Créer une OP » (ex. depuis un bon de commande) : ?nouvelle=OPERATION&clientId=…&contratId=…&bcId=…
+  useEffect(() => {
+    const nouvelle = searchParams.get('nouvelle');
+    if (!nouvelle) return;
+    setCreateInitial({
+      type: (['OPERATION', 'CONTROLE', 'RECLAMATION', 'PREMIERE_VISITE', 'DEPLACEMENT_COMMERCIAL'].includes(nouvelle) ? nouvelle : 'OPERATION') as CreateInterventionInitial['type'],
+      clientId: searchParams.get('clientId') || undefined,
+      contratId: searchParams.get('contratId') || undefined,
+      bonCommandeId: searchParams.get('bcId') || undefined,
+    });
+    setIsCreateOpen(true);
+    const next = new URLSearchParams(searchParams);
+    ['nouvelle', 'clientId', 'contratId', 'bcId'].forEach((k) => next.delete(k));
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   const [selectedIntervention, setSelectedIntervention] = useState<Intervention | null>(null);
   const [realiserIntervention, setRealiserIntervention] = useState<Intervention | null>(null);
   const [reporterIntervention, setReporterIntervention] = useState<Intervention | null>(null);
@@ -4930,7 +5051,8 @@ export function PlanningPage() {
         {/* Create Intervention Dialog */}
         <CreateInterventionDialog
           open={isCreateOpen}
-          onClose={() => setIsCreateOpen(false)}
+          initial={createInitial}
+          onClose={() => { setIsCreateOpen(false); setCreateInitial(null); }}
           clients={clients}
           prestations={prestations}
           employes={employes as Employe[]}

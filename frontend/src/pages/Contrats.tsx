@@ -23,7 +23,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { clientsApi, contratsApi, interventionsApi, prestationsApi, usersApi } from '@/services/api';
+import { bonCommandeApi, clientsApi, contratsApi, interventionsApi, prestationsApi, usersApi } from '@/services/api';
 import { formatDate, cn } from '@/lib/utils';
 import { addDays, addMonths, getDay, format } from 'date-fns';
 
@@ -837,8 +837,11 @@ export function ContratForm({
     });
   };
 
-  // Reset sites when client changes
+  // Reset sites when client changes (pas au premier affichage : un formulaire pré-rempli garde ses sites)
+  const clientInitial = useRef(clientId);
   useEffect(() => {
+    if (clientId === clientInitial.current) return;
+    clientInitial.current = clientId;
     if (!isEdit) {
       setContratSites([]);
       setExpandedSites(new Set());
@@ -1437,6 +1440,36 @@ export function ContratsPage() {
   const [deleteTarget, setDeleteTarget] = useState<Contrat | null>(null);
   const [selectedContrat, setSelectedContrat] = useState<Contrat | null>(null);
   const [pendingCreate, setPendingCreate] = useState<CreateContratInput | null>(null);
+  // Création pré-remplie (« Créer une OP » depuis un bon de commande ou depuis l'agenda) : ?nouveau=1&clientId=…&bcId=…
+  const [prefill, setPrefill] = useState<{ contrat: Contrat; bonCommandeId?: string } | null>(null);
+  const [searchParamsRW, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParamsRW.get('nouveau') !== '1') return;
+    const bcId = searchParamsRW.get('bcId');
+    const cidParam = searchParamsRW.get('clientId');
+    (async () => {
+      const bc = bcId ? (await bonCommandeApi.getOne(bcId)).bonCommande : null;
+      const cid = bc?.client?.id ?? cidParam;
+      const client = cid ? await clientsApi.get(cid) : undefined;
+      const sitesBc: string[] = (bc?.sites ?? []).map((s: any) => s.siteId);
+      const contrat = {
+        clientId: cid ?? '',
+        client,
+        type: bc ? 'PONCTUEL' : 'ANNUEL',
+        statut: 'ACTIF',
+        reconductionAuto: !bc,
+        numeroBonCommande: bc?.numero ?? '',
+        nom: bc ? `BC ${bc.numero}` : '',
+        contratSites: sitesBc.map((siteId) => ({ siteId, prestations: [], nombreOperations: bc?.quotaPassages ?? undefined })),
+      } as unknown as Contrat;
+      setPrefill({ contrat, bonCommandeId: bc && !bc.contrat ? bc.id : undefined });
+      setIsCreateOpen(true);
+    })().catch(() => toast.error('Impossible de pré-remplir le contrat'));
+    const next = new URLSearchParams(searchParamsRW);
+    next.delete('nouveau');
+    next.delete('bcId');
+    setSearchParams(next, { replace: true });
+  }, [searchParamsRW, setSearchParams]);
   const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [statutFilter, setStatutFilter] = useState<ContratStatut | 'ALL'>('ALL');
@@ -1483,6 +1516,7 @@ export function ContratsPage() {
       queryClient.invalidateQueries({ queryKey: ['interventions-semaine'] });
       const planningMsg = data.planning ? ` (${data.planning.interventionsCreees} interventions créées)` : '';
       toast.success(`Contrat créé${planningMsg}`);
+      setPrefill(null);
       if (data.planningErreur) {
         toast.warning(`Planning non généré : ${data.planningErreur}. À ajuster manuellement.`);
       }
@@ -2067,7 +2101,7 @@ export function ContratsPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
+      <Dialog open={isCreateOpen} onOpenChange={(o) => { setIsCreateOpen(o); if (!o) setPrefill(null); }}>
         <DialogContent onInteractOutside={(e) => e.preventDefault()} className="max-w-2xl max-h-[90vh] flex flex-col gap-0 p-0 overflow-hidden">
           <DialogHeader className="px-6 pt-6 pb-4">
             <DialogTitle>Nouveau contrat</DialogTitle>
@@ -2075,14 +2109,23 @@ export function ContratsPage() {
               Le planning sera généré automatiquement à la création.
             </DialogDescription>
           </DialogHeader>
+          {prefill?.bonCommandeId && (
+            <p className="mx-6 mb-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+              Contrat pré-rempli depuis le bon de commande {prefill.contrat.numeroBonCommande}. Complétez les sites, la prestation,
+              la date de la 1ʳᵉ opération et la fréquence : les opérations seront planifiées à la création et le BC rattaché au contrat.
+            </p>
+          )}
           <ContratForm
+            key={prefill ? `prefill-${prefill.contrat.clientId}-${prefill.bonCommandeId ?? ''}` : 'vide'}
             isEdit={false}
             {...formProps}
+            contrat={prefill?.contrat}
+            clientIdFilter={prefill?.contrat.clientId || formProps.clientIdFilter}
             onSubmit={(data) => {
-              setPendingCreate(data);
+              setPendingCreate(prefill?.bonCommandeId ? ({ ...data, bonCommandeId: prefill.bonCommandeId } as CreateContratInput) : data);
               setConfirmCreateOpen(true);
             }}
-            onCancel={() => setIsCreateOpen(false)}
+            onCancel={() => { setIsCreateOpen(false); setPrefill(null); }}
           />
         </DialogContent>
       </Dialog>

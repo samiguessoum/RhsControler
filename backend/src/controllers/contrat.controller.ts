@@ -361,6 +361,14 @@ export const contratController = {
         for (const cs of data.contratSites || []) {
           await tx.contratSite.create({ data: { contratId: contrat.id, ...contratSiteData(cs) } });
         }
+        // Contrat créé depuis un bon de commande (« Créer une OP ») : le BC est rattaché au nouveau contrat,
+        // ses passages seront décomptés par les opérations planifiées
+        if (data.bonCommandeId) {
+          const bc = await tx.bonCommande.findUnique({ where: { id: String(data.bonCommandeId) }, select: { clientId: true, contratId: true } });
+          if (bc && bc.clientId === contrat.clientId && !bc.contratId) {
+            await tx.bonCommande.update({ where: { id: String(data.bonCommandeId) }, data: { contratId: contrat.id } });
+          }
+        }
       });
 
       // Audit log

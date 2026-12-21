@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { bonCommandeApi } from '@/services/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ShoppingCart, AlertTriangle, Pencil, Building2, FileText } from 'lucide-react';
+import { ShoppingCart, AlertTriangle, Pencil, Building2, FileText, CalendarPlus } from 'lucide-react';
 import { cn, getStatutLabel } from '@/lib/utils';
 import { toast } from 'sonner';
 import { formatDateBC } from '@/lib/bc';
@@ -51,6 +51,7 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
 export function BonCommandesPage() {
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   // Filtres
   const [filterClient, setFilterClient] = useState('');
@@ -205,6 +206,25 @@ export function BonCommandesPage() {
                   )}
                 </div>
                 <div className="flex shrink-0 gap-2">
+                  {bc.actif && (
+                    <Button
+                      size="sm"
+                      title={bc.contrat
+                        ? "Planifier une opération sur ce BC dans l'agenda"
+                        : 'Ce BC n\'a pas de contrat : créer le contrat (les opérations sont planifiées à la création)'}
+                      onClick={() => {
+                        if (bc.contrat) {
+                          const q = new URLSearchParams({ nouvelle: 'OPERATION', clientId: bc.client.id, contratId: bc.contrat.id, bcId: bc.id });
+                          navigate(`/planning?${q.toString()}`);
+                        } else {
+                          navigate(`/contrats?${new URLSearchParams({ nouveau: '1', clientId: bc.client.id, bcId: bc.id }).toString()}`);
+                        }
+                      }}
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5 mr-1.5" />
+                      {bc.contrat ? 'Créer une OP' : 'Créer une OP (nouveau contrat)'}
+                    </Button>
+                  )}
                   <Button size="sm" variant="outline" onClick={() => setShowEdit(true)}>
                     <Pencil className="h-3.5 w-3.5 mr-1.5" />
                     Modifier
