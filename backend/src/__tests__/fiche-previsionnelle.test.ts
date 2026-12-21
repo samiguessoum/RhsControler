@@ -4,6 +4,7 @@ vi.mock('../config/database.js', () => ({ prisma: {} }));
 
 const {
   construireFichePrevisionnelle, resoudreOptions, libelleDate, pluriel, OBSERVATIONS_DEFAUT, TITRE_DEFAUT,
+  datesAnnee, projeterAnneeSuivante, historiqueAnnee,
 } = await import('../services/fiche-previsionnelle.service.js');
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -110,5 +111,51 @@ describe('fiche prévisionnelle', () => {
     expect(libelleDate('2026-10-08', 'SEMAINE')).toBe('Semaine du 05/10/2026');
     expect(libelleDate('2026-10-08', 'MOIS')).toBe('Octobre 2026');
     expect(pluriel('Visite de contrôle')).toBe('Visites de contrôle');
+  });
+});
+
+describe('Année N+1 : planning calculé', () => {
+  it('part de la dernière opération réalisée et suit la fréquence, sans recopier l\'année N', () => {
+    // Dernière opération le 15/11/2026, tous les 2 mois → 15/01, 15/03… 15/11/2027
+    expect(datesAnnee(new Date('2026-11-15T12:00:00Z'), 2027, 2, 'MOIS')).toEqual([
+      '2027-01-15', '2027-03-15', '2027-05-15', '2027-07-15', '2027-09-15', '2027-11-15',
+    ]);
+  });
+
+  it('continue le rythme quand la dernière opération est ancienne', () => {
+    expect(datesAnnee(new Date('2026-06-10T12:00:00Z'), 2027, 3, 'MOIS')).toEqual(['2027-03-10', '2027-06-10', '2027-09-10', '2027-12-10']);
+  });
+
+  it('sans opération réalisée : 1er passage au 1er janvier', () => {
+    expect(datesAnnee(null, 2027, 6, 'MOIS')).toEqual(['2027-01-01', '2027-07-01']);
+  });
+
+  it('pas de dérive en fin de mois et fréquence en semaines', () => {
+    expect(datesAnnee(new Date('2026-12-31T12:00:00Z'), 2027, 1, 'MOIS').slice(0, 3)).toEqual(['2027-01-31', '2027-02-28', '2027-03-31']);
+    expect(datesAnnee(new Date('2026-12-25T12:00:00Z'), 2027, 2, 'SEMAINES').slice(0, 2)).toEqual(['2027-01-08', '2027-01-22']);
+  });
+
+  it('projette OP et VC par site et résume l\'année N', () => {
+    const contrat = {
+      prestations: ['Dératisation'],
+      contratSites: [
+        { siteId: 's1', site: { nom: 'Usine' }, prestations: ['Dératisation'] },
+        { siteId: 's2', site: { nom: 'Dépôt' }, prestations: [] },
+      ],
+    };
+    const realisees = [
+      { type: 'OPERATION', siteId: 's1', dateRealisee: new Date('2026-10-01T12:00:00Z') },
+      { type: 'OPERATION', siteId: 's1', dateRealisee: new Date('2026-12-01T12:00:00Z') },
+      { type: 'CONTROLE', siteId: 's1', dateRealisee: new Date('2026-12-15T12:00:00Z') },
+    ];
+    const options = resoudreOptions({ periode: 'ANNEE_SUIVANTE', anneeCible: 2027, freqOpValeur: 6, freqOpUnite: 'MOIS', freqCtrlValeur: 3, freqCtrlUnite: 'MOIS' }, null);
+    const v = projeterAnneeSuivante(contrat, realisees, options, new Date('2026-12-21T12:00:00Z'));
+    const jours = (site: string, type: string) => v.filter((x) => x.siteId === site && x.type === type).map((x) => x.datePrevue.toISOString().slice(0, 10));
+    expect(jours('s1', 'OPERATION')).toEqual(['2027-06-01', '2027-12-01']);
+    expect(jours('s1', 'CONTROLE')).toEqual(['2027-03-15', '2027-06-15', '2027-09-15', '2027-12-15']);
+    expect(jours('s2', 'OPERATION')).toEqual(['2027-01-01', '2027-07-01']); // aucun réalisé sur ce site
+    const h = historiqueAnnee(contrat, realisees, 2026);
+    expect(h[0].operations).toEqual({ nombre: 2, derniere: '2026-12-01', intervalleMoyenJours: 61 });
+    expect(h[1].operations.nombre).toBe(0);
   });
 });

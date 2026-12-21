@@ -5,6 +5,7 @@ import type {
   Client,
   Contrat,
   FichePrevisionnelleOptions,
+  HistoriqueFicheSite,
   Intervention,
   Prestation,
   DashboardStats,
@@ -341,6 +342,16 @@ export const contratsApi = {
   fichePrevisionnelle: async (id: string, options: FichePrevisionnelleOptions, enregistrer = false): Promise<Blob> => {
     const response = await api.post(`/contrats/${id}/fiche-previsionnelle.pdf`, { options, enregistrer }, { responseType: 'blob' });
     return new Blob([response.data], { type: 'application/pdf' });
+  },
+
+  /** Réalisé d'une année par site (fiche N+1, à titre indicatif) et fréquence du contrat. */
+  fichePrevisionnelleHistorique: async (id: string, annee: number): Promise<{
+    annee: number;
+    sites: HistoriqueFicheSite[];
+    frequenceContrat: { jours: number | null; mois: number | null };
+  }> => {
+    const { data } = await api.get(`/contrats/${id}/fiche-previsionnelle/historique`, { params: { annee } });
+    return data;
   },
 };
 

@@ -7,7 +7,7 @@ import planningService from '../services/planning.service.js';
 import logger from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 import { permissions } from '../middleware/role.middleware.js';
-import { resoudreOptions, chargerFichePrevisionnelle } from '../services/fiche-previsionnelle.service.js';
+import { resoudreOptions, chargerFichePrevisionnelle, chargerHistoriqueAnnee } from '../services/fiche-previsionnelle.service.js';
 import { generateFichePrevisionnellePDF } from '../services/pdf.service.js';
 
 
@@ -562,6 +562,19 @@ export const contratController = {
     } catch (error) {
       logger.error({ err: error }, 'Delete contrat error');
       return next(new AppError(500, 'Erreur serveur'));
+    }
+  },
+
+  /**
+   * GET /api/contrats/:id/fiche-previsionnelle/historique?annee=2026 — réalisé de l'année (fiche N+1)
+   */
+  async fichePrevisionnelleHistorique(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const annee = parseInt(String(req.query.annee ?? new Date().getFullYear()), 10);
+      if (!Number.isFinite(annee)) throw new AppError(400, 'Année invalide');
+      res.json(await chargerHistoriqueAnnee(req.params.id, annee));
+    } catch (error) {
+      next(error);
     }
   },
 

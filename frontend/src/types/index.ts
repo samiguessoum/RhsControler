@@ -188,9 +188,15 @@ export interface Contrat {
 // ============ FICHE PRÉVISIONNELLE ============
 export interface FichePrevisionnelleOptions {
   contenu: 'OPERATIONS' | 'OPERATIONS_CONTROLES';
-  periode: 'A_VENIR' | 'CONVENTION' | 'PERSONNALISEE';
+  periode: 'A_VENIR' | 'CONVENTION' | 'PERSONNALISEE' | 'ANNEE_SUIVANTE';
   dateDebut?: string | null;
   dateFin?: string | null;
+  // Année N+1 : planning calculé à partir de la dernière intervention réalisée et de la fréquence saisie
+  anneeCible?: number | null;
+  freqOpValeur?: number;
+  freqOpUnite?: 'JOURS' | 'SEMAINES' | 'MOIS';
+  freqCtrlValeur?: number; // 0 = pas de visites de contrôle
+  freqCtrlUnite?: 'JOURS' | 'SEMAINES' | 'MOIS';
   precision: 'JOUR' | 'SEMAINE' | 'MOIS';
   siteIds: string[]; // vide = tous les sites
   presentation: 'SITE' | 'CHRONO';
@@ -204,6 +210,13 @@ export interface FichePrevisionnelleOptions {
   libelleOperation: string;
   libelleControle: string;
   observations?: string | null;
+}
+
+export interface HistoriqueFicheSite {
+  siteId: string | null;
+  siteNom: string;
+  operations: { nombre: number; derniere: string | null; intervalleMoyenJours: number | null };
+  controles: { nombre: number; derniere: string | null; intervalleMoyenJours: number | null };
 }
 
 // ============ BON DE COMMANDE (contrats annuels) ============

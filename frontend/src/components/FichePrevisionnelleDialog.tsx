@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ChevronDown, Download, Loader2, Printer, RotateCcw } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -25,6 +25,11 @@ function optionsInitiales(contrat: Contrat): FichePrevisionnelleOptions {
     periode: 'A_VENIR',
     dateDebut: null,
     dateFin: null,
+    anneeCible: null,
+    freqOpValeur: 1,
+    freqOpUnite: 'MOIS',
+    freqCtrlValeur: 0,
+    freqCtrlUnite: 'MOIS',
     precision: 'JOUR',
     siteIds: [],
     presentation: 'SITE',
@@ -128,6 +133,34 @@ export function FichePrevisionnelleDialog({ contrat, open, onOpenChange }: {
 
   const periodeIncomplete = options.periode === 'PERSONNALISEE' && (!options.dateDebut || !options.dateFin);
 
+  // ── Année N+1 : réalisé de l'année N à titre indicatif, fréquence du contrat proposée par défaut
+  const anneeSuivante = options.periode === 'ANNEE_SUIVANTE';
+  const anneeCible = options.anneeCible ?? new Date().getFullYear() + 1;
+  const { data: historique } = useQuery({
+    queryKey: ['fiche-historique', contrat.id, anneeCible - 1],
+    queryFn: () => contratsApi.fichePrevisionnelleHistorique(contrat.id, anneeCible - 1),
+    enabled: open && anneeSuivante,
+  });
+  const freqProposee = useRef(false);
+  useEffect(() => {
+    if (!anneeSuivante || !historique || freqProposee.current) return;
+    freqProposee.current = true;
+    // Première ouverture en N+1 : on propose la fréquence du contrat (modifiable)
+    const memorise = contrat.fichePrevisionnelleOptions?.freqOpValeur != null;
+    if (memorise) return;
+    const f = historique.frequenceContrat;
+    if (f.mois) setOptions((o) => ({ ...o, freqOpValeur: f.mois!, freqOpUnite: 'MOIS' }));
+    else if (f.jours) setOptions((o) => ({ ...o, freqOpValeur: f.jours!, freqOpUnite: 'JOURS' }));
+  }, [anneeSuivante, historique, contrat.fichePrevisionnelleOptions]);
+  const fmtJour = (j: string | null) => (j ? new Date(`${j}T12:00:00Z`).toLocaleDateString('fr-FR') : '—');
+  const rythme = (jours: number | null) =>
+    jours == null ? '' : jours >= 28 ? ` · env. tous les ${Math.round(jours / 30.4)} mois` : ` · env. tous les ${jours} jours`;
+  const UNITES: Array<{ value: 'JOURS' | 'SEMAINES' | 'MOIS'; label: string }> = [
+    { value: 'JOURS', label: 'jours' },
+    { value: 'SEMAINES', label: 'semaines' },
+    { value: 'MOIS', label: 'mois' },
+  ];
+
   const telecharger = async () => {
     setTelechargement(true);
     try {
@@ -200,8 +233,87 @@ export function FichePrevisionnelleDialog({ contrat, open, onOpenChange }: {
                   { value: 'A_VENIR', label: 'À venir' },
                   { value: 'CONVENTION', label: 'Convention' },
                   { value: 'PERSONNALISEE', label: 'Personnalisée' },
+                  { value: 'ANNEE_SUIVANTE', label: 'Année N+1' },
                 ]}
               />
+              {anneeSuivante && (
+                <div className="space-y-3 rounded-lg border border-blue-100 bg-blue-50/50 p-3 mt-1">
+                  <p className="text-xs text-blue-900">
+                    Le planning de l'année est calculé à partir de la <strong>dernière intervention réalisée</strong> sur chaque site et de la
+                    <strong> fréquence choisie</strong> ci-dessous (l'année précédente n'est pas recopiée). Rien n'est ajouté à l'agenda.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Label className="text-xs w-20 shrink-0">Année</Label>
+                    <Input
+                      type="number"
+                      className="h-8 text-xs w-24"
+                      value={anneeCible}
+                      onChange={(e) => set('anneeCible', parseInt(e.target.value, 10) || null)}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Label className="text-xs w-20 shrink-0">Opérations</Label>
+                    <span className="text-xs text-gray-500">tous les</span>
+                    <Input
+                      type="number"
+                      min={1}
+                      className="h-8 text-xs w-16"
+                      value={options.freqOpValeur ?? 1}
+                      onChange={(e) => set('freqOpValeur', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                    />
+                    <select
+                      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                      value={options.freqOpUnite ?? 'MOIS'}
+                      onChange={(e) => set('freqOpUnite', e.target.value as 'JOURS' | 'SEMAINES' | 'MOIS')}
+                    >
+                      {UNITES.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+                    </select>
+                  </div>
+                  {options.contenu === 'OPERATIONS_CONTROLES' && (
+                    <div className="flex items-center gap-2">
+                      <Label className="text-xs w-20 shrink-0">Contrôles</Label>
+                      <span className="text-xs text-gray-500">tous les</span>
+                      <Input
+                        type="number"
+                        min={0}
+                        className="h-8 text-xs w-16"
+                        value={options.freqCtrlValeur ?? 0}
+                        onChange={(e) => set('freqCtrlValeur', Math.max(0, parseInt(e.target.value, 10) || 0))}
+                      />
+                      <select
+                        className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                        value={options.freqCtrlUnite ?? 'MOIS'}
+                        onChange={(e) => set('freqCtrlUnite', e.target.value as 'JOURS' | 'SEMAINES' | 'MOIS')}
+                      >
+                        {UNITES.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+                      </select>
+                    </div>
+                  )}
+                  {options.contenu === 'OPERATIONS_CONTROLES' && !options.freqCtrlValeur && (
+                    <p className="text-[11px] text-gray-500">0 = pas de visite de contrôle.</p>
+                  )}
+                  {historique && (
+                    <div className="border-t border-blue-100 pt-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 mb-1">
+                        Pour information — réalisé en {historique.annee}
+                      </p>
+                      <ul className="space-y-1">
+                        {historique.sites.map((h) => (
+                          <li key={h.siteId ?? 'principal'} className="text-xs text-gray-700">
+                            {historique.sites.length > 1 && <span className="font-medium">{h.siteNom} : </span>}
+                            {h.operations.nombre} opération{h.operations.nombre > 1 ? 's' : ''}
+                            {h.operations.derniere && <> (dernière le {fmtJour(h.operations.derniere)}{rythme(h.operations.intervalleMoyenJours)})</>}
+                            {options.contenu === 'OPERATIONS_CONTROLES' && (
+                              <>, {h.controles.nombre} contrôle{h.controles.nombre > 1 ? 's' : ''}
+                              {h.controles.derniere && <> (dernier le {fmtJour(h.controles.derniere)})</>}</>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
               {options.periode === 'PERSONNALISEE' && (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <Input type="date" className="h-8 text-xs" value={options.dateDebut ?? ''} onChange={(e) => set('dateDebut', e.target.value || null)} />
