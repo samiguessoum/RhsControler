@@ -28,10 +28,13 @@ async function tracer(fieldInterventionId: string, userId: string, action: strin
 // Correction d'une fiche validée : regroupée avec la correction précédente du même utilisateur (moins de 30 min)
 async function tracerCorrection(fi: { id: string; statut: string }, userId: string, lignes: string[]) {
   if (fi.statut !== 'VALIDATED' || lignes.length === 0) return;
-  const recente = await prisma.fieldInterventionEvent.findFirst({
-    where: { fieldInterventionId: fi.id, userId, action: 'MODIFICATION', updatedAt: { gte: new Date(Date.now() - 30 * 60_000) } },
+  // Fusion seulement si la dernière chose arrivée à la fiche est cette correction (pas par-dessus une validation)
+  const derniere = await prisma.fieldInterventionEvent.findFirst({
+    where: { fieldInterventionId: fi.id },
     orderBy: { updatedAt: 'desc' },
   });
+  const recente = derniere && derniere.action === 'MODIFICATION' && derniere.userId === userId
+    && derniere.updatedAt.getTime() >= Date.now() - 30 * 60_000 ? derniere : null;
   if (recente) {
     // Une même chose modifiée plusieurs fois : on garde la dernière valeur
     const cle = (l: string) => l.split(' : ')[0];
@@ -84,10 +87,14 @@ async function appliquerSortiesStock(tx: any, id: string, userId: string) {
     if (!ps || !ps.aStock) continue;
     const quantiteAvant = ps.quantite;
     const quantiteApres = Math.max(0, quantiteAvant - fp.quantite);
+    // On ne trace que ce qui est réellement sorti (stock insuffisant : pas de stock négatif),
+    // pour qu'une annulation ne remette pas en stock plus que ce qui a été retiré
+    const sorti = quantiteAvant - quantiteApres;
+    if (sorti <= 0) continue;
     await tx.produitService.update({ where: { id: ps.id }, data: { quantite: quantiteApres } });
     await tx.mouvementStock.create({
       data: {
-        produitServiceId: ps.id, type: 'SORTIE', quantite: fp.quantite,
+        produitServiceId: ps.id, type: 'SORTIE', quantite: sorti,
         quantiteAvant, quantiteApres, motif: MOTIF_SORTIE(id),
         numeroLot: fp.lot ?? undefined, userId,
       },

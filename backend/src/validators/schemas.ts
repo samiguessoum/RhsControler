@@ -193,6 +193,8 @@ export const createContratSchema = z.object({
   clientId: z.string().uuid('ID client invalide'),
   type: z.enum(['ANNUEL', 'PONCTUEL']),
   nom: z.string().optional(),
+  // Contrat créé depuis un bon de commande (« Créer une OP ») : BC à rattacher au contrat
+  bonCommandeId: z.string().optional(),
   dateDebut: z.string().or(z.date()).transform((val) => new Date(val)),
   dateFin: z.string().or(z.date()).transform((val) => new Date(val)).optional(),
   reconductionAuto: z.boolean().optional().default(false),

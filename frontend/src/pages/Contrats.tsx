@@ -1457,6 +1457,7 @@ export function ContratsPage() {
         client,
         type: bc ? 'PONCTUEL' : 'ANNUEL',
         statut: 'ACTIF',
+        dateDebut: new Date().toISOString().slice(0, 10),
         reconductionAuto: !bc,
         numeroBonCommande: bc?.numero ?? '',
         nom: bc ? `BC ${bc.numero}` : '',

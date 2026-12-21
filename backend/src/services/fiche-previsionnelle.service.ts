@@ -429,8 +429,9 @@ export async function chargerFichePrevisionnelle(contratId: string, options: Fic
     // Rappel de l'année N, à titre indicatif
     const histo = historiqueAnnee(contrat, realisees, annee - 1);
     const rappel = histo.map((h) => {
-      const op = `${h.operations.nombre} ${fiche.libelles.operations.toLowerCase()}`;
-      const ctrl = fiche.avecControles ? `, ${h.controles.nombre} ${fiche.libelles.controles.toLowerCase()}` : '';
+      const nb = (n: number, un: string, plusieurs: string) => `${n} ${(n > 1 ? plusieurs : un).toLowerCase()}`;
+      const op = nb(h.operations.nombre, fiche.libelles.operation, fiche.libelles.operations);
+      const ctrl = fiche.avecControles ? `, ${nb(h.controles.nombre, fiche.libelles.controle, fiche.libelles.controles)}` : '';
       const der = h.operations.derniere ? ` (dernière ${fiche.libelles.operation.toLowerCase()} le ${format(dateDuJour(h.operations.derniere), 'dd/MM/yyyy')})` : '';
       return `${histo.length > 1 ? `${h.siteNom} : ` : ''}${op}${ctrl}${der}`;
     }).join(' · ');

@@ -2557,13 +2557,16 @@ function CreateInterventionDialog({
       .catch(() => setClientContrats([]));
   }, [clientId]);
 
-  // Pré-remplissage (depuis un bon de commande, un lien…)
+  // Pré-remplissage (depuis un bon de commande, un lien…) — le client est appliqué une fois la liste chargée,
+  // sinon la liste déroulante le remet à vide
+  const clientsCharges = clients.length > 0;
   useEffect(() => {
     if (!open || !initial) return;
     if (initial.type) setInterventionType(initial.type);
-    if (initial.clientId) setClientId(initial.clientId);
+    if (initial.clientId && clients.some((c) => c.id === initial.clientId)) setClientId(initial.clientId);
     if (initial.datePrevue) setDatePrevue(initial.datePrevue);
-  }, [open, initial]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initial, clientsCharges]);
 
   // Fetch last notes when client or site changes
   useEffect(() => {
@@ -2709,6 +2712,7 @@ function CreateInterventionDialog({
             <Select
               value={clientId}
               onValueChange={(v) => {
+                if (!v) return; // la liste peut renvoyer une valeur vide pendant son chargement
                 setClientId(v);
                 setSiteId(''); // Reset site when client changes
               }}

@@ -185,7 +185,7 @@ export function BonCommandesPage() {
           <div className="space-y-4 max-w-3xl">
             {/* En-tête */}
             <div className="bg-white rounded-lg border p-5">
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2">
                     <h1 className="text-xl font-semibold text-gray-900">BC N° {bc.numero}</h1>
@@ -205,7 +205,7 @@ export function BonCommandesPage() {
                     </p>
                   )}
                 </div>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex flex-wrap shrink-0 gap-2">
                   {bc.actif && (
                     <Button
                       size="sm"
@@ -222,7 +222,7 @@ export function BonCommandesPage() {
                       }}
                     >
                       <CalendarPlus className="h-3.5 w-3.5 mr-1.5" />
-                      {bc.contrat ? 'Créer une OP' : 'Créer une OP (nouveau contrat)'}
+                      Créer une OP
                     </Button>
                   )}
                   <Button size="sm" variant="outline" onClick={() => setShowEdit(true)}>
