@@ -457,7 +457,9 @@ export function FieldInterventionDetailPage() {
   });
   const totalDispositifs = avancement.reduce((s, a) => s + a.total, 0);
   // Onglet des contrôles OK / Pas OK : nommé d'après les types présents (ex. « Goliath Gel · Tornado »)
-  const nomsOkPasOk = devicesByType.filter((g) => g.config.mode === 'GOLIATH').map((g) => g.config.label).join(' · ');
+  // L'état général Goliath est toujours dans cet onglet : « Goliath » reste dans le nom
+  const typesOkPasOk = devicesByType.filter((g) => g.config.mode === 'GOLIATH').map((g) => g.config.label);
+  const nomsOkPasOk = (typesOkPasOk.some((l) => /goliath/i.test(l)) ? typesOkPasOk : ['Goliath', ...typesOkPasOk]).join(' · ');
   const totalRemplis = avancement.reduce((s, a) => s + a.remplis, 0);
   const allerAuProchain = () => {
     // D'abord dans l'onglet ouvert, sinon dans le premier onglet qui a encore un dispositif vide
