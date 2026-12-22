@@ -119,14 +119,22 @@ export const fieldInterventionController = {
   // GET /api/field-interventions?siteId=&clientId=&statut=&dateFrom=&dateTo=&page=&limit=
   async list(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const { siteId, clientId, statut, type, dateFrom, dateTo, page = '1', limit = '20' } = req.query;
+      const { siteId, clientId, statut, type, dateFrom, dateTo, search, page = '1', limit = '20' } = req.query;
       const skip = (parseInt(page as string) - 1) * parseInt(limit as string);
       const where: any = {};
 
       if (siteId) where.siteId = siteId;
       if (clientId) where.clientId = clientId;
-      if (statut) where.statut = statut;
+      // statut=VALIDATED ou plusieurs : statut=DRAFT,IN_PROGRESS
+      if (statut) where.statut = String(statut).includes(',') ? { in: String(statut).split(',') } : statut;
       if (type) where.type = type;
+      if (search) {
+        const q = String(search).trim();
+        where.OR = [
+          { site: { nom: { contains: q, mode: 'insensitive' } } },
+          { client: { nomEntreprise: { contains: q, mode: 'insensitive' } } },
+        ];
+      }
       if (dateFrom || dateTo) {
         where.dateIntervention = {};
         if (dateFrom) where.dateIntervention.gte = new Date(dateFrom as string);
@@ -158,6 +166,75 @@ export const fieldInterventionController = {
       ]);
 
       res.json({ total, page: parseInt(page as string), limit: parseInt(limit as string), items });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // GET /api/field-interventions/a-faire?siteId=… — tout ce qui attend une action, en une fois :
+  // visites réalisées sans fiche, fiches en cours, fiches à valider, et compteurs
+  async aFaire(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const siteId = req.query.siteId ? String(req.query.siteId) : undefined;
+      const depuis = new Date();
+      depuis.setMonth(depuis.getMonth() - 12);
+      const debutMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+      const equipe = req.user!.role === 'EQUIPE' && req.user!.employeId ? req.user!.employeId : null;
+
+      const filtreFiche: any = { ...(siteId && { siteId }), ...(equipe && { applicateurs: { some: { employeId: equipe } } }) };
+      const includeFiche = {
+        site: { select: { id: true, nom: true, ville: true } },
+        client: { select: { id: true, nomEntreprise: true } },
+        applicateurs: { include: { employe: { select: { id: true, nom: true, prenom: true } } } },
+        _count: { select: { controls: true } },
+      };
+
+      const [manquantes, enCours, aValider, valideesCeMois] = await Promise.all([
+        prisma.intervention.findMany({
+          where: {
+            statut: 'REALISEE',
+            type: { in: ['OPERATION', 'CONTROLE'] },
+            fieldIntervention: null,
+            siteId: siteId ?? { not: null },
+            dateRealisee: { gte: depuis },
+            ...(equipe && { interventionEmployes: { some: { employeId: equipe } } }),
+          },
+          include: {
+            site: { select: { id: true, nom: true, ville: true } },
+            client: { select: { id: true, nomEntreprise: true } },
+          },
+          orderBy: { dateRealisee: 'desc' },
+          take: 300,
+        }),
+        prisma.fieldIntervention.findMany({
+          where: { ...filtreFiche, statut: { in: ['DRAFT', 'IN_PROGRESS'] } },
+          include: includeFiche,
+          orderBy: { dateIntervention: 'desc' },
+          take: 300,
+        }),
+        prisma.fieldIntervention.findMany({
+          where: { ...filtreFiche, statut: 'SUBMITTED' },
+          include: includeFiche,
+          orderBy: { dateIntervention: 'desc' },
+          take: 300,
+        }),
+        prisma.fieldIntervention.count({ where: { ...filtreFiche, statut: 'VALIDATED', validatedAt: { gte: debutMois } } }),
+      ]);
+
+      // Une fiche ne peut être créée que si le site a un zoning actif
+      const sitesAvecZoning = new Set(
+        (await prisma.zoningVersion.findMany({
+          where: { statut: 'ACTIVE', siteId: { in: [...new Set(manquantes.map((m) => m.siteId!))] } },
+          select: { siteId: true },
+        })).map((z) => z.siteId),
+      );
+
+      res.json({
+        compteurs: { manquantes: manquantes.length, enCours: enCours.length, aValider: aValider.length, valideesCeMois },
+        manquantes: manquantes.map((m) => ({ ...m, zoningActif: sitesAvecZoning.has(m.siteId!) })),
+        enCours,
+        aValider,
+      });
     } catch (err) {
       next(err);
     }

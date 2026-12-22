@@ -30,6 +30,7 @@ import {
   Pencil,
   ListChecks,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -41,6 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogDescription,
 } from '@/components/ui/dialog';
 import {
   AlertDialog,
@@ -66,6 +68,7 @@ import api, { zoningApi, fieldInterventionsApi, fieldReportsApi, interventionsAp
 import { formatDate, cn } from '@/lib/utils';
 import { useDeviceTypes, estNumerote, compareNumeros } from '@/lib/deviceTypes';
 import { Checkbox } from '@/components/ui/checkbox';
+import { FichesAFaire } from '@/components/rapports/FichesAFaire';
 import type {
   Site,
   ZoningVersion,
@@ -1468,29 +1471,44 @@ function TendancesTab({ analytics }: { analytics?: SiteAnalytics }) {
 
 // ─── Tab 3 : Rapports ─────────────────────────────────────────────────────────
 
+// Périodes proposées pour le rapport Excel
+type PeriodeExcel = 'annee' | 'anneePrec' | 'trimestre' | 'moisPrec' | 'perso';
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function bornesPeriodeExcel(p: PeriodeExcel): { dateFrom: string; dateTo: string } | null {
+  const now = new Date();
+  const y = now.getFullYear();
+  if (p === 'annee') return { dateFrom: `${y}-01-01`, dateTo: `${y}-12-31` };
+  if (p === 'anneePrec') return { dateFrom: `${y - 1}-01-01`, dateTo: `${y - 1}-12-31` };
+  if (p === 'trimestre') {
+    const q = Math.floor(now.getMonth() / 3);
+    return { dateFrom: iso(new Date(y, q * 3, 1)), dateTo: iso(new Date(y, q * 3 + 3, 0)) };
+  }
+  if (p === 'moisPrec') return { dateFrom: iso(new Date(y, now.getMonth() - 1, 1)), dateTo: iso(new Date(y, now.getMonth(), 0)) };
+  return null;
+}
+
+const fmtTrace = (d?: string | null) =>
+  d ? new Date(d).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+
+/**
+ * Onglet « Rapports » d'un site — tout au même endroit :
+ * 1. créer un rapport (Excel de tendances ou rapport écrit PDF) ;
+ * 2. ce qu'il reste à faire sur les fiches terrain du site ;
+ * 3. les rapports déjà faits (télécharger, mettre à jour, modifier) ;
+ * 4. l'historique des fiches validées.
+ */
 function RapportsTab({ siteId }: { siteId: string }) {
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const [showExcelDialog, setShowExcelDialog] = useState(false);
+  const [periode, setPeriode] = useState<PeriodeExcel>('annee');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [showWrittenEditor, setShowWrittenEditor] = useState(false);
   const [writtenTitre, setWrittenTitre] = useState('');
   const [writtenContenu, setWrittenContenu] = useState('');
+  const [contexte, setContexte] = useState<any>(null);
   // Rapport écrit en cours de modification (null = nouveau rapport)
   const [editingWrittenId, setEditingWrittenId] = useState<string | null>(null);
-
-  const currentYear = new Date().getFullYear();
-  const yearStart = `${currentYear}-01-01`;
-  const yearEnd = `${currentYear}-12-31`;
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['site-operations-realisees', siteId],
-    queryFn: () => interventionsApi.list({ siteId, type: 'OPERATION', statut: 'REALISEE', limit: 100, sort: 'desc' }),
-  });
-  const operations: Intervention[] = data?.interventions ?? [];
-  const pendingOps = operations.filter((op) => !op.fieldIntervention || op.fieldIntervention.statut !== 'VALIDATED');
-  const readyOps = operations.filter((op) => op.fieldIntervention?.statut === 'VALIDATED');
+  const [toutesFiches, setToutesFiches] = useState(false);
 
   const { data: writtenReports = [] } = useQuery<any[]>({
     queryKey: ['written-reports', siteId],
@@ -1507,93 +1525,20 @@ function RapportsTab({ siteId }: { siteId: string }) {
     enabled: !!siteId,
   });
 
-  const startMut = useMutation({
-    mutationFn: (interventionId: string) => interventionsApi.startFieldReport(interventionId),
-    onSuccess: (fi: FieldIntervention) => {
-      qc.invalidateQueries({ queryKey: ['site-operations-realisees', siteId] });
-      navigate(`/field-interventions/${fi.id}`);
-    },
-    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur'),
+  const { data: fichesValideesData } = useQuery({
+    queryKey: ['fiches-validees', siteId, toutesFiches],
+    queryFn: () => fieldInterventionsApi.list({ siteId, statut: 'VALIDATED', limit: toutesFiches ? 100 : 8 }),
   });
+  const fichesValidees: FieldIntervention[] = (fichesValideesData as any)?.items ?? [];
+  const totalValidees: number = (fichesValideesData as any)?.total ?? 0;
 
-  const generateExcelMut = useMutation({
-    mutationFn: (range: { dateFrom: string; dateTo: string }) => fieldReportsApi.generate(siteId, range),
-    onSuccess: async (report: any) => {
-      qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
-      qc.invalidateQueries({ queryKey: ['excel-reports', siteId] });
-      setShowExcelDialog(false);
-      // Téléchargement automatique
-      try {
-        const blob = await fieldReportsApi.download(report.id);
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${report.titre ?? 'rapport'}.xlsx`;
-        a.click();
-        URL.revokeObjectURL(url);
-      } catch {}
-      toast.success('Rapport Excel généré — téléchargement démarré');
-    },
-    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
-  });
+  // Tous les rapports du site, du plus récent au plus ancien
+  const rapports = [
+    ...excelReports.map((r) => ({ ...r, genre: 'excel' as const })),
+    ...writtenReports.map((r) => ({ ...r, genre: 'pdf' as const })),
+  ].sort((a, b) => new Date(b.misAJourLe ?? b.generatedAt).getTime() - new Date(a.misAJourLe ?? a.generatedAt).getTime());
 
-  const openWrittenEdit = (r: any) => {
-    setEditingWrittenId(r.id);
-    setWrittenTitre(r.titre ?? '');
-    setWrittenContenu(r.conclusion ?? '');
-    setShowWrittenEditor(true);
-  };
-
-  const openWrittenEditor = async () => {
-    setEditingWrittenId(null);
-    try {
-      const ctx = await fieldReportsApi.getContext(siteId);
-      const today = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
-      setWrittenTitre(`Rapport — ${today}`);
-
-      // Pré-remplissage : dernier rapport + données auto
-      let prefill = '';
-      if (ctx.lastWrittenReport?.contenu) {
-        prefill = ctx.lastWrittenReport.contenu;
-      } else {
-        // Template initial si aucun rapport précédent
-        const lines: string[] = [];
-        if (ctx.lastIntervention) {
-          const fi = ctx.lastIntervention;
-          lines.push(`Intervention du ${fi.date}`);
-          if (fi.techniciens) lines.push(`Techniciens : ${fi.techniciens}`);
-          if (fi.produits?.length) lines.push(`Produits utilisés :\n${fi.produits.map((p: string) => `  - ${p}`).join('\n')}`);
-          lines.push(`Contrôles : ${fi.controles.nbOK}/${fi.controles.nbTotal} dispositifs OK`);
-          if (fi.controles.nbProblemes > 0) lines.push(`Dispositifs à problème : ${fi.controles.nbProblemes}`);
-          if (fi.goliath?.nbTotal > 0) lines.push(`Goliath : ${fi.goliath.nbOK}/${fi.goliath.nbTotal} points OK`);
-        }
-        if (ctx.reclamationsOuvertes > 0) lines.push(`\nRéclamations ouvertes : ${ctx.reclamationsOuvertes}`);
-        lines.push('\nObservations :\n');
-        lines.push('Recommandations :\n');
-        prefill = lines.join('\n');
-      }
-      setWrittenContenu(prefill);
-      setShowWrittenEditor(true);
-    } catch {
-      toast.error('Erreur lors du chargement du contexte');
-    }
-  };
-
-  const generateWrittenMut = useMutation({
-    mutationFn: () => editingWrittenId
-      ? fieldReportsApi.updateWritten(editingWrittenId, { titre: writtenTitre, contenu: writtenContenu })
-      : fieldReportsApi.generateWritten(siteId, { titre: writtenTitre, contenu: writtenContenu }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['written-reports', siteId] });
-      qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
-      setShowWrittenEditor(false);
-      toast.success(editingWrittenId ? 'Rapport modifié — le PDF a été mis à jour' : 'Rapport PDF généré et archivé dans Documents');
-      setEditingWrittenId(null);
-    },
-    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
-  });
-
-  const downloadReport = async (report: any) => {
+  const telecharger = async (report: any) => {
     try {
       const blob = await fieldReportsApi.download(report.id);
       const url = URL.createObjectURL(blob);
@@ -1607,207 +1552,300 @@ function RapportsTab({ siteId }: { siteId: string }) {
     }
   };
 
-  if (isLoading) return (
-    <div className="flex items-center justify-center py-12">
-      <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
-    </div>
-  );
+  const generateExcelMut = useMutation({
+    mutationFn: (range: { dateFrom: string; dateTo: string }) => fieldReportsApi.generate(siteId, range),
+    onSuccess: async (report: any) => {
+      qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
+      qc.invalidateQueries({ queryKey: ['excel-reports', siteId] });
+      await telecharger(report);
+      toast.success('Rapport Excel prêt — téléchargement lancé');
+    },
+    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
+  });
+
+  const genererExcel = () => {
+    const bornes = periode === 'perso' ? (dateFrom && dateTo ? { dateFrom, dateTo } : null) : bornesPeriodeExcel(periode);
+    if (!bornes) { toast.error('Choisissez les dates de début et de fin'); return; }
+    if (bornes.dateFrom > bornes.dateTo) { toast.error('La date de début doit précéder la date de fin'); return; }
+    generateExcelMut.mutate(bornes);
+  };
+
+  // ── Rapport écrit ──
+  const resumeDerniereIntervention = (ctx: any) => {
+    const fi = ctx?.lastIntervention;
+    if (!fi) return '';
+    const lignes = [`Intervention du ${fi.date}`];
+    if (fi.techniciens) lignes.push(`Techniciens : ${fi.techniciens}`);
+    if (fi.produits?.length) lignes.push(`Produits utilisés :\n${fi.produits.map((p: string) => `  - ${p}`).join('\n')}`);
+    if (fi.controles) lignes.push(`Contrôles : ${fi.controles.nbOK}/${fi.controles.nbTotal} dispositifs sans anomalie`);
+    if (fi.controles?.nbProblemes > 0) lignes.push(`Dispositifs avec anomalie : ${fi.controles.nbProblemes}`);
+    if (fi.goliath?.nbTotal > 0) lignes.push(`Goliath : ${fi.goliath.nbOK}/${fi.goliath.nbTotal} points OK`);
+    if (ctx.reclamationsOuvertes > 0) lignes.push(`Réclamations ouvertes : ${ctx.reclamationsOuvertes}`);
+    return lignes.join('\n');
+  };
+
+  const chargerContexte = async () => {
+    try {
+      const ctx = await fieldReportsApi.getContext(siteId);
+      setContexte(ctx);
+      return ctx;
+    } catch {
+      return null;
+    }
+  };
+
+  const openWrittenEdit = async (r: any) => {
+    setEditingWrittenId(r.id);
+    setWrittenTitre(r.titre ?? '');
+    setWrittenContenu(r.conclusion ?? '');
+    setShowWrittenEditor(true);
+    chargerContexte();
+  };
+
+  const openWrittenEditor = async () => {
+    setEditingWrittenId(null);
+    const ctx = await chargerContexte();
+    const today = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
+    setWrittenTitre(`Rapport — ${today}`);
+    // Pré-remplissage : dernier rapport, sinon gabarit avec le résumé de la dernière intervention
+    setWrittenContenu(
+      ctx?.lastWrittenReport?.contenu
+      || [resumeDerniereIntervention(ctx), '', 'Observations :', '', '', 'Recommandations :', ''].filter((l, i) => i > 0 || l).join('\n'),
+    );
+    setShowWrittenEditor(true);
+  };
+
+  const insererTexte = (texte: string) =>
+    setWrittenContenu((c) => (c.trim() ? `${c.replace(/\s+$/, '')}\n\n${texte}` : texte));
+
+  const generateWrittenMut = useMutation({
+    mutationFn: () => editingWrittenId
+      ? fieldReportsApi.updateWritten(editingWrittenId, { titre: writtenTitre, contenu: writtenContenu })
+      : fieldReportsApi.generateWritten(siteId, { titre: writtenTitre, contenu: writtenContenu }),
+    onSuccess: async (report: any) => {
+      qc.invalidateQueries({ queryKey: ['written-reports', siteId] });
+      qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
+      setShowWrittenEditor(false);
+      toast.success(editingWrittenId ? 'Rapport modifié — le PDF a été refait' : 'Rapport PDF créé', {
+        action: report?.id ? { label: 'Télécharger', onClick: () => telecharger(report) } : undefined,
+      });
+      setEditingWrittenId(null);
+    },
+    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
+  });
+
+  const PERIODES: Array<{ v: PeriodeExcel; l: string }> = [
+    { v: 'annee', l: `Année ${new Date().getFullYear()}` },
+    { v: 'anneePrec', l: `Année ${new Date().getFullYear() - 1}` },
+    { v: 'trimestre', l: 'Trimestre en cours' },
+    { v: 'moisPrec', l: 'Mois dernier' },
+    { v: 'perso', l: 'Autres dates…' },
+  ];
 
   return (
     <div className="space-y-6">
-
-      {/* ── Fiches terrain à traiter ─────────────────────────── */}
-      <div className="space-y-2">
-        <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Fiches terrain à traiter ({pendingOps.length})</p>
-        {pendingOps.length === 0 ? (
-          <Card>
-            <CardContent className="flex items-center gap-3 py-4 text-green-600">
-              <CheckCircle2 className="h-5 w-5 shrink-0" />
-              <p className="text-sm font-medium">Toutes les opérations ont une fiche validée</p>
-            </CardContent>
-          </Card>
-        ) : (
-          pendingOps.map((op) => {
-            const fi = op.fieldIntervention;
-            return (
-              <Card key={op.id} className={cn(!fi ? 'border-orange-200 bg-orange-50/30' : 'border-amber-200 bg-amber-50/30')}>
-                <CardContent className="flex items-center gap-3 py-3 px-4">
-                  {!fi ? <AlertCircle className="h-4 w-4 text-orange-500 shrink-0" /> : <Clock className="h-4 w-4 text-amber-500 shrink-0" />}
-                  <div className="flex-1 min-w-0">
-                    <span className="text-sm font-medium">{formatDate(op.dateRealisee || op.datePrevue)}</span>
-                    {!fi && <Badge variant="outline" className="ml-2 text-xs text-orange-600 border-orange-300">Fiche manquante</Badge>}
-                    {fi && <Badge className={cn('ml-2 text-xs', FI_STATUT_CONFIG[fi.statut].color)}>Fiche {FI_STATUT_CONFIG[fi.statut].label.toLowerCase()}</Badge>}
-                  </div>
-                  {!fi ? (
-                    <Button variant="outline" size="sm" className="h-7 text-xs border-orange-300 text-orange-700 shrink-0" disabled={startMut.isPending} onClick={() => startMut.mutate(op.id)}>Créer la fiche</Button>
-                  ) : (
-                    <Link to={`/field-interventions/${fi.id}`}><Button variant="outline" size="sm" className="h-7 text-xs shrink-0">Voir <ChevronRight className="h-3 w-3 ml-0.5" /></Button></Link>
+      {/* ── 1. Créer un rapport ─────────────────────────────────── */}
+      <div className="grid gap-3 md:grid-cols-2">
+        <Card className="border-green-200">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 rounded-lg bg-green-100 text-green-700 flex items-center justify-center shrink-0">
+                <TrendingUp className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-semibold">Rapport Excel de tendances</p>
+                <p className="text-xs text-muted-foreground">Contrôles, insectes et graphiques sur une période. Le fichier se télécharge tout de suite.</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {PERIODES.map((p) => (
+                <button
+                  key={p.v}
+                  type="button"
+                  onClick={() => setPeriode(p.v)}
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-xs transition-colors',
+                    periode === p.v ? 'border-green-600 bg-green-600 text-white' : 'border-gray-200 hover:border-green-400',
                   )}
-                </CardContent>
-              </Card>
-            );
-          })
-        )}
+                >
+                  {p.l}
+                </button>
+              ))}
+            </div>
+            {periode === 'perso' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1"><Label className="text-xs">Du</Label><Input type="date" className="h-9" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
+                <div className="space-y-1"><Label className="text-xs">Au</Label><Input type="date" className="h-9" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></div>
+              </div>
+            )}
+            <Button className="w-full bg-green-600 hover:bg-green-700" onClick={genererExcel} disabled={generateExcelMut.isPending}>
+              <Download className="h-4 w-4 mr-1.5" /> {generateExcelMut.isPending ? 'Préparation du fichier…' : 'Créer et télécharger'}
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="border-blue-200">
+          <CardContent className="p-4 space-y-3 h-full flex flex-col">
+            <div className="flex items-start gap-3">
+              <div className="h-10 w-10 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                <FileText className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-semibold">Rapport écrit (PDF)</p>
+                <p className="text-xs text-muted-foreground">
+                  Observations et recommandations rédigées pour le client. Pré-rempli avec le dernier rapport et la dernière intervention.
+                </p>
+              </div>
+            </div>
+            <div className="flex-1" />
+            <Button className="w-full" onClick={openWrittenEditor}>
+              <Pencil className="h-4 w-4 mr-1.5" /> Rédiger un rapport
+            </Button>
+          </CardContent>
+        </Card>
       </div>
 
-      {readyOps.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Fiches validées ({readyOps.length})</p>
-          {readyOps.map((op) => (
-            <Card key={op.id} className="border-green-200 bg-green-50/20">
-              <CardContent className="flex items-center gap-3 py-3 px-4">
-                <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
-                <span className="flex-1 text-sm font-medium">{formatDate(op.dateRealisee || op.datePrevue)}</span>
-                <Link to={`/field-interventions/${op.fieldIntervention!.id}`}><Button variant="ghost" size="sm" className="h-7 text-xs shrink-0">Voir <ChevronRight className="h-3 w-3 ml-0.5" /></Button></Link>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      {operations.length === 0 && (
-        <Card><CardContent className="flex flex-col items-center justify-center py-10 text-gray-400">
-          <FileText className="h-10 w-10 mb-3" />
-          <p className="font-medium">Aucune opération réalisée</p>
-        </CardContent></Card>
-      )}
-
-      {/* ── Rapports Excel ──────────────────────────────────── */}
+      {/* ── 2. À faire sur ce site ──────────────────────────────── */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Rapports Excel</p>
-          <div className="flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => generateExcelMut.mutate({ dateFrom: yearStart, dateTo: yearEnd })} disabled={generateExcelMut.isPending}>
-              <Download className="h-3.5 w-3.5 mr-1" /> {generateExcelMut.isPending ? 'Génération…' : `Rapport annuel ${currentYear}`}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setShowExcelDialog(true)}>Période personnalisée</Button>
-          </div>
-        </div>
+        <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">Fiches terrain à traiter</h2>
+        <FichesAFaire siteId={siteId} compact />
+      </div>
 
-        {excelReports.length === 0 ? (
-          <Card><CardContent className="py-4 text-center text-sm text-gray-400">Aucun rapport Excel généré pour ce site.</CardContent></Card>
+      {/* ── 3. Rapports du site ─────────────────────────────────── */}
+      <div className="space-y-2">
+        <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">
+          Rapports du site {rapports.length > 0 && <span className="text-gray-400 font-normal normal-case">({rapports.length})</span>}
+        </h2>
+        {rapports.length === 0 ? (
+          <Card><CardContent className="py-6 text-center text-sm text-gray-400">
+            Aucun rapport pour l'instant. Créez-en un avec les boutons ci-dessus.
+          </CardContent></Card>
         ) : (
-          <div className="space-y-2">
-            {excelReports.map((r) => (
-              <Card key={r.id}>
-                <CardContent className="flex items-center gap-3 py-3 px-4">
-                  <FileText className="h-4 w-4 text-green-600 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{r.titre}</p>
-                    <p className="text-xs text-gray-400 mt-0.5">
+          <div className="rounded-xl border bg-white divide-y">
+            {rapports.map((r) => (
+              <div key={r.id} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 py-2.5">
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className={cn(
+                    'h-8 w-8 rounded-md flex items-center justify-center shrink-0 text-[10px] font-bold',
+                    r.genre === 'excel' ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700',
+                  )}>
+                    {r.genre === 'excel' ? 'XLS' : 'PDF'}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">
+                      {r.genre === 'excel' && r.dateDebut && r.dateFin
+                        ? `Tendances du ${formatDate(r.dateDebut)} au ${formatDate(r.dateFin)}`
+                        : r.titre}
+                    </p>
+                    <p className="text-xs text-gray-400">
                       {r.misAJourLe
-                        ? `Mis à jour le ${new Date(r.misAJourLe).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${r.misAJourPar ? ` par ${r.misAJourPar.prenom} ${r.misAJourPar.nom}` : ''}`
-                        : `${new Date(r.generatedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}${r.generatedBy ? ` — ${r.generatedBy.prenom} ${r.generatedBy.nom}` : ''}`}
+                        ? `Mis à jour le ${fmtTrace(r.misAJourLe)}${r.misAJourPar ? ` par ${r.misAJourPar.prenom} ${r.misAJourPar.nom}` : ''}`
+                        : `Créé le ${fmtTrace(r.generatedAt)}${r.generatedBy ? ` par ${r.generatedBy.prenom} ${r.generatedBy.nom}` : ''}`}
                     </p>
                   </div>
-                  {r.dateDebut && r.dateFin && (
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0 sm:justify-end">
+                  {r.genre === 'excel' && r.dateDebut && r.dateFin && (
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs shrink-0"
-                      title="Refaire ce rapport avec les données actuelles (remplace le fichier)"
+                      variant="ghost" size="sm" className="h-8 text-xs"
+                      title="Refaire ce rapport avec les données à jour (remplace le fichier)"
                       disabled={generateExcelMut.isPending}
                       onClick={() => generateExcelMut.mutate({ dateFrom: r.dateDebut.slice(0, 10), dateTo: r.dateFin.slice(0, 10) })}
                     >
-                      Mettre à jour
+                      <RefreshCw className="h-3.5 w-3.5 mr-1" /> Mettre à jour
                     </Button>
                   )}
-                  <Button variant="outline" size="sm" className="h-7 text-xs gap-1 shrink-0" onClick={() => downloadReport(r)}>
-                    <Download className="h-3.5 w-3.5" /> Télécharger
+                  {r.genre === 'pdf' && (
+                    <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => openWrittenEdit(r)}>
+                      <Pencil className="h-3.5 w-3.5 mr-1" /> Modifier
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => telecharger(r)}>
+                    <Download className="h-3.5 w-3.5 mr-1" /> Télécharger
                   </Button>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             ))}
           </div>
         )}
       </div>
 
-      {/* ── Rapports écrits PDF ─────────────────────────────── */}
+      {/* ── 4. Fiches validées ──────────────────────────────────── */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Rapports écrits PDF</p>
-          <Button size="sm" onClick={openWrittenEditor}>
-            <Plus className="h-3.5 w-3.5 mr-1" /> Nouveau rapport écrit
-          </Button>
-        </div>
-
-        {writtenReports.length === 0 ? (
-          <Card><CardContent className="py-4 text-center text-sm text-gray-400">Aucun rapport écrit pour ce site.</CardContent></Card>
+        <h2 className="text-sm font-semibold text-gray-700 uppercase tracking-wide">
+          Fiches validées {totalValidees > 0 && <span className="text-gray-400 font-normal normal-case">({totalValidees})</span>}
+        </h2>
+        {fichesValidees.length === 0 ? (
+          <Card><CardContent className="py-4 text-center text-sm text-gray-400">Aucune fiche validée pour ce site.</CardContent></Card>
         ) : (
-          <div className="space-y-2">
-            {writtenReports.map((r) => (
-              <Card key={r.id}>
-                <CardContent className="flex items-center gap-3 py-3 px-4">
-                  <FileText className="h-4 w-4 text-blue-500 shrink-0" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{r.titre}</p>
-                    <p className="text-xs text-gray-400 mt-0.5">
-                      {new Date(r.generatedAt).toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })}
-                      {r.generatedBy && ` — ${r.generatedBy.prenom} ${r.generatedBy.nom}`}
-                      {r.misAJourLe && ` · modifié le ${new Date(r.misAJourLe).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}${r.misAJourPar ? ` par ${r.misAJourPar.prenom} ${r.misAJourPar.nom}` : ''}`}
-                    </p>
-                  </div>
-                  <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 shrink-0" onClick={() => openWrittenEdit(r)}>
-                    <Pencil className="h-3.5 w-3.5" /> Modifier
-                  </Button>
-                  <Button variant="ghost" size="sm" className="h-7 text-xs gap-1 shrink-0" onClick={() => downloadReport(r)}>
-                    <Download className="h-3.5 w-3.5" /> PDF
-                  </Button>
-                </CardContent>
-              </Card>
+          <div className="rounded-xl border bg-white divide-y">
+            {fichesValidees.map((fi) => (
+              <Link key={fi.id} to={`/field-interventions/${fi.id}`} className="flex items-center gap-3 px-3 py-2 hover:bg-gray-50">
+                <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />
+                <span className="w-24 text-sm font-medium tabular-nums shrink-0">{formatDate(fi.dateIntervention)}</span>
+                <span className="flex-1 text-sm text-gray-600 truncate">
+                  {fi.type === 'OPERATION' ? 'Opération' : 'Visite de contrôle'}
+                  {fi._count ? <span className="text-gray-400"> · {fi._count.controls} dispositifs</span> : null}
+                </span>
+                <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
+              </Link>
             ))}
+            {totalValidees > fichesValidees.length && (
+              <button type="button" className="w-full py-2 text-xs text-blue-600 hover:bg-gray-50" onClick={() => setToutesFiches(true)}>
+                Afficher les {totalValidees} fiches
+              </button>
+            )}
           </div>
         )}
       </div>
-
-      {/* ── Dialog Excel période ─────────────────────────────── */}
-      <Dialog open={showExcelDialog} onOpenChange={setShowExcelDialog}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Rapport Excel — période personnalisée</DialogTitle></DialogHeader>
-          <div className="space-y-4 py-2">
-            <p className="text-sm text-gray-500">Agrège contrôles, insectes, réclamations et activité employés sur la période choisie.</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label>Du *</Label><Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
-              <div className="space-y-1"><Label>Au *</Label><Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></div>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowExcelDialog(false)}>Annuler</Button>
-            <Button onClick={() => generateExcelMut.mutate({ dateFrom, dateTo })} disabled={!dateFrom || !dateTo || generateExcelMut.isPending}>
-              {generateExcelMut.isPending ? 'Génération…' : 'Générer'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* ── Éditeur rapport écrit ────────────────────────────── */}
       <Dialog open={showWrittenEditor} onOpenChange={setShowWrittenEditor}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader><DialogTitle>{editingWrittenId ? 'Modifier le rapport écrit' : 'Nouveau rapport écrit'}</DialogTitle></DialogHeader>
-          <div className="space-y-4 py-2">
+        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editingWrittenId ? 'Modifier le rapport écrit' : 'Nouveau rapport écrit'}</DialogTitle>
+            <DialogDescription>
+              {editingWrittenId
+                ? "Le PDF sera refait et remplacera l'ancien ; la date et l'auteur de la modification sont gardés."
+                : 'Pré-rempli avec le dernier rapport ou le résumé de la dernière intervention. Modifiez librement.'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-1">
             <div className="space-y-1">
               <Label>Titre *</Label>
-              <Input value={writtenTitre} onChange={(e) => setWrittenTitre(e.target.value)} placeholder="Rapport d'intervention — Janvier 2026" />
+              <Input value={writtenTitre} onChange={(e) => setWrittenTitre(e.target.value)} placeholder="Rapport d'intervention — Janvier 2027" />
             </div>
-            <div className="space-y-1">
-              <Label>Contenu *</Label>
-              <p className="text-xs text-gray-400">
-                {editingWrittenId
-                  ? 'Le PDF existant sera remplacé ; la date et l\'auteur de la modification sont conservés.'
-                  : 'Pré-rempli avec le dernier rapport ou un gabarit automatique. Modifiez librement.'}
-              </p>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>Contenu *</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {contexte?.lastIntervention && (
+                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs"
+                      onClick={() => insererTexte(resumeDerniereIntervention(contexte))}>
+                      + Résumé de la dernière intervention
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => insererTexte('Observations :\n')}>
+                    + Observations
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => insererTexte('Recommandations :\n')}>
+                    + Recommandations
+                  </Button>
+                </div>
+              </div>
               <textarea
-                className="w-full min-h-[320px] rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring font-mono leading-relaxed resize-y"
+                className="w-full min-h-[360px] rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring leading-relaxed resize-y"
                 value={writtenContenu}
                 onChange={(e) => setWrittenContenu(e.target.value)}
                 placeholder="Rédigez votre rapport ici…"
               />
+              <p className="text-xs text-gray-400 text-right">{writtenContenu.trim().split(/\s+/).filter(Boolean).length} mots</p>
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowWrittenEditor(false)}>Annuler</Button>
             <Button onClick={() => generateWrittenMut.mutate()} disabled={!writtenTitre.trim() || !writtenContenu.trim() || generateWrittenMut.isPending}>
-              {generateWrittenMut.isPending ? 'Génération PDF…' : editingWrittenId ? 'Enregistrer et refaire le PDF' : 'Générer le PDF'}
+              {generateWrittenMut.isPending ? 'Création du PDF…' : editingWrittenId ? 'Enregistrer et refaire le PDF' : 'Créer le PDF'}
             </Button>
           </DialogFooter>
         </DialogContent>

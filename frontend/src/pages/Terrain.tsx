@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
-import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   ClipboardCheck,
   CheckCircle2,
@@ -12,13 +11,11 @@ import {
   ChevronRight,
   MapPin,
   Building2,
-  FileText,
-  TrendingUp,
-  Filter,
+  ListTodo,
   Search,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import {
@@ -29,10 +26,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { fieldInterventionsApi, interventionsApi, tiersApi } from '@/services/api';
-import { formatDate, cn, getStatutLabel, getStatutColor } from '@/lib/utils';
-import type { FieldIntervention, FieldInterventionStatut, Intervention, Tiers } from '@/types';
-import { useAuthStore } from '@/store/auth.store';
+import { fieldInterventionsApi, tiersApi } from '@/services/api';
+import { formatDate, cn } from '@/lib/utils';
+import type { FieldIntervention, FieldInterventionStatut, Tiers } from '@/types';
+import { FichesAFaire, useFichesAFaire, type FiltreAFaire } from '@/components/rapports/FichesAFaire';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -47,63 +44,75 @@ const FI_STATUT_CONFIG: Record<FieldInterventionStatut, { label: string; color: 
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function TerrainPage() {
-  const { canDo } = useAuthStore();
+  const [onglet, setOnglet] = useState<'aFaire' | 'fiches' | 'sites'>('aFaire');
+  const [filtre, setFiltre] = useState<FiltreAFaire>('tout');
+  const [search, setSearch] = useState('');
+  const { data } = useFichesAFaire();
+  const c = data?.compteurs;
+  const totalAFaire = (c?.manquantes ?? 0) + (c?.enCours ?? 0) + (c?.aValider ?? 0);
 
-  // Stats : uniquement les interventions SUBMITTED pour le badge "À valider"
-  const { data: statsData } = useQuery({
-    queryKey: ['field-interventions-stats'],
-    queryFn: () => fieldInterventionsApi.list({ statut: 'SUBMITTED', limit: 1 }),
-  });
-  const soumisesCount: number = (statsData as any)?.total ?? 0;
+  const ouvrir = (f: FiltreAFaire) => { setOnglet('aFaire'); setFiltre((cur) => (cur === f ? 'tout' : f)); };
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Terrain & Rapports</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Suivi des interventions terrain, zoning et rapports de contrôle
-          </p>
+    <div className="p-4 sm:p-6 space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Terrain & Rapports</h1>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Les fiches terrain à créer, terminer et valider, puis les rapports de chaque site.
+        </p>
+      </div>
+
+      {/* Compteurs cliquables : filtrent la liste « À faire » */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard label="Fiches à créer" aide="visites réalisées sans fiche" value={c?.manquantes} color="text-orange-600"
+          actif={onglet === 'aFaire' && filtre === 'manquantes'} onClick={() => ouvrir('manquantes')} />
+        <StatCard label="En cours" aide="fiches pas encore terminées" value={c?.enCours} color="text-blue-600"
+          actif={onglet === 'aFaire' && filtre === 'enCours'} onClick={() => ouvrir('enCours')} />
+        <StatCard label="À valider" aide="à vérifier par le bureau" value={c?.aValider} color="text-amber-600"
+          actif={onglet === 'aFaire' && filtre === 'aValider'} onClick={() => ouvrir('aValider')} />
+        <StatCard label="Validées ce mois" aide="voir toutes les fiches" value={c?.valideesCeMois} color="text-green-600"
+          actif={onglet === 'fiches'} onClick={() => setOnglet('fiches')} />
+      </div>
+
+      <Tabs value={onglet} onValueChange={(v) => setOnglet(v as typeof onglet)}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <TabsList>
+            <TabsTrigger value="aFaire" className="flex items-center gap-1.5">
+              <ListTodo className="h-4 w-4" /> À faire
+              {totalAFaire > 0 && <Badge variant="secondary" className="ml-1 h-4 text-xs">{totalAFaire}</Badge>}
+            </TabsTrigger>
+            <TabsTrigger value="fiches" className="flex items-center gap-1.5">
+              <ClipboardCheck className="h-4 w-4" /> Toutes les fiches
+            </TabsTrigger>
+            <TabsTrigger value="sites" className="flex items-center gap-1.5">
+              <Building2 className="h-4 w-4" /> Sites & rapports
+            </TabsTrigger>
+          </TabsList>
+          {onglet === 'aFaire' && (
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input placeholder="Filtrer par client ou site…" className="pl-8 h-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <StatCard label="Fiches à valider" value={soumisesCount} color="text-amber-600" />
-        <StatCard label="En attente de rapport" value={0} color="text-blue-600" />
-      </div>
+        <TabsContent value="aFaire" className="mt-4 space-y-3">
+          {filtre !== 'tout' && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Filtre :</span>
+              <Badge variant="outline">{{ manquantes: 'Fiches à créer', enCours: 'En cours', aValider: 'À valider', tout: '' }[filtre]}</Badge>
+              <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setFiltre('tout')}>Tout afficher</Button>
+            </div>
+          )}
+          <FichesAFaire filtre={filtre} search={search} />
+        </TabsContent>
 
-      {/* Tabs */}
-      <Tabs defaultValue="clients">
-        <TabsList>
-          <TabsTrigger value="clients" className="flex items-center gap-1.5">
-            <Building2 className="h-4 w-4" /> Sites
-          </TabsTrigger>
-          <TabsTrigger value="rapports" className="flex items-center gap-1.5">
-            <FileText className="h-4 w-4" /> Rapports à faire
-          </TabsTrigger>
-          <TabsTrigger value="aValider" className="flex items-center gap-1.5">
-            <AlertCircle className="h-4 w-4" /> À valider
-            {soumisesCount > 0 && (
-              <Badge variant="secondary" className="ml-1 h-4 text-xs">{soumisesCount}</Badge>
-            )}
-          </TabsTrigger>
-        </TabsList>
+        <TabsContent value="fiches" className="mt-4">
+          <ToutesLesFiches />
+        </TabsContent>
 
-        {/* ── Sites & clients ── */}
-        <TabsContent value="clients" className="mt-4">
+        <TabsContent value="sites" className="mt-4">
           <ClientsSitesList />
-        </TabsContent>
-
-        {/* ── Rapports à faire : opérations réalisées sans rapport ── */}
-        <TabsContent value="rapports" className="mt-4">
-          <RapportsList />
-        </TabsContent>
-
-        {/* ── À valider ── */}
-        <TabsContent value="aValider" className="mt-4">
-          <SubmittedList canValidate={canDo('manageInterventions')} />
         </TabsContent>
       </Tabs>
     </div>
@@ -112,198 +121,115 @@ export function TerrainPage() {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function StatCard({ label, value, color }: { label: string; value: number; color: string }) {
-  return (
-    <Card>
-      <CardContent className="pt-5 pb-4">
-        <div className={cn('text-2xl font-bold', color)}>{value}</div>
-        <p className="text-xs text-muted-foreground mt-0.5">{label}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
-function InterventionList({
-  items,
-  isLoading,
-  canValidate,
-  onValidate,
-  onCancel,
-}: {
-  items: FieldIntervention[];
-  isLoading: boolean;
-  canValidate: boolean;
-  onValidate: (id: string) => void;
-  onCancel: (id: string) => void;
+function StatCard({ label, aide, value, color, actif, onClick }: {
+  label: string; aide: string; value?: number; color: string; actif?: boolean; onClick?: () => void;
 }) {
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-40">
-        <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-          <ClipboardCheck className="h-10 w-10 mb-3" />
-          <p className="font-medium">Aucune intervention trouvée</p>
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
-    <div className="space-y-2">
-      {items.map((fi) => {
-        const cfg = FI_STATUT_CONFIG[fi.statut];
-        const Icon = cfg.icon;
-        return (
-          <Card key={fi.id} className="hover:shadow-sm transition-shadow">
-            <CardContent className="flex items-center gap-4 py-3 px-4">
-              <Icon className={cn('h-5 w-5 shrink-0', cfg.color.split(' ')[1])} />
-              <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-sm">{formatDate(fi.dateIntervention)}</span>
-                  <Badge variant="outline" className="text-xs">
-                    {fi.type === 'OPERATION' ? 'Opération' : 'Visite'}
-                  </Badge>
-                  <Badge className={cn('text-xs', cfg.color)}>{cfg.label}</Badge>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground mt-0.5">
-                  {fi.client && (
-                    <span className="flex items-center gap-1">
-                      <Building2 className="h-3 w-3" />
-                      {fi.client.nomEntreprise}
-                    </span>
-                  )}
-                  {fi.site && (
-                    <span className="flex items-center gap-1">
-                      <MapPin className="h-3 w-3" />
-                      <Link to={`/sites/${fi.siteId}`} className="hover:underline text-blue-600" onClick={(e) => e.stopPropagation()}>
-                        {fi.site.nom}
-                      </Link>
-                    </span>
-                  )}
-                  {fi._count && <span>{fi._count.controls} dispositifs</span>}
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {canValidate && fi.statut === 'SUBMITTED' && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs text-green-600 border-green-200 hover:bg-green-50"
-                    onClick={() => onValidate(fi.id)}
-                  >
-                    Valider
-                  </Button>
-                )}
-                {canValidate && ['DRAFT', 'IN_PROGRESS', 'SUBMITTED'].includes(fi.statut) && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 text-xs text-red-400 hover:text-red-600"
-                    onClick={() => onCancel(fi.id)}
-                  >
-                    Annuler
-                  </Button>
-                )}
-                <Link to={`/field-interventions/${fi.id}`}>
-                  <Button variant="ghost" size="icon" className="h-7 w-7">
-                    <ChevronRight className="h-4 w-4" />
-                  </Button>
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-        );
-      })}
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'text-left rounded-xl border bg-white px-4 py-3 transition-all hover:shadow-sm hover:border-gray-300',
+        actif && 'ring-2 ring-offset-1 ring-blue-500 border-transparent',
+      )}
+    >
+      <div className={cn('text-2xl font-bold tabular-nums', color)}>{value ?? '–'}</div>
+      <p className="text-sm font-medium text-gray-800 mt-0.5">{label}</p>
+      <p className="text-xs text-muted-foreground">{aide}</p>
+    </button>
   );
 }
 
-function SubmittedList({ canValidate }: { canValidate: boolean }) {
-  const qc = useQueryClient();
+// Historique complet des fiches, filtrable (statut, type, recherche), page par page
+function ToutesLesFiches() {
+  const [search, setSearch] = useState('');
+  const [statut, setStatut] = useState<string>('tous');
+  const [type, setType] = useState<string>('tous');
+  const [page, setPage] = useState(1);
+  const LIMITE = 25;
 
   const { data, isLoading } = useQuery({
-    queryKey: ['field-interventions-submitted'],
-    queryFn: () => fieldInterventionsApi.list({ statut: 'SUBMITTED', limit: 50 }),
+    queryKey: ['fiches-toutes', search, statut, type, page],
+    queryFn: () => fieldInterventionsApi.list({
+      search: search.trim() || undefined,
+      statut: statut === 'tous' ? undefined : statut,
+      type: type === 'tous' ? undefined : type,
+      page,
+      limit: LIMITE,
+    }),
   });
   const items: FieldIntervention[] = (data as any)?.items ?? [];
-
-  const validateMut = useMutation({
-    mutationFn: (id: string) => fieldInterventionsApi.validate(id),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['field-interventions-submitted'] });
-      qc.invalidateQueries({ queryKey: ['field-interventions-all'] });
-      toast.success('Intervention validée');
-    },
-    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la validation'),
-  });
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-40">
-        <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
-      </div>
-    );
-  }
-
-  if (items.length === 0) {
-    return (
-      <Card>
-        <CardContent className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-          <CheckCircle2 className="h-10 w-10 mb-3 text-green-400" />
-          <p className="font-medium">Aucune intervention en attente de validation</p>
-        </CardContent>
-      </Card>
-    );
-  }
+  const total: number = (data as any)?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / LIMITE));
 
   return (
-    <div className="space-y-2">
-      {items.map((fi) => (
-        <Card key={fi.id} className="border-amber-200 bg-amber-50/30">
-          <CardContent className="flex items-center gap-4 py-3 px-4">
-            <AlertCircle className="h-5 w-5 text-amber-500 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-sm">{formatDate(fi.dateIntervention)}</span>
-                <Badge variant="outline" className="text-xs">{fi.type === 'OPERATION' ? 'Opération' : 'Visite'}</Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground mt-0.5">
-                {fi.client && <span><Building2 className="h-3 w-3 inline mr-0.5" />{fi.client.nomEntreprise}</span>}
-                {fi.site && (
-                  <Link to={`/sites/${fi.siteId}`} className="hover:underline text-blue-600">
-                    <MapPin className="h-3 w-3 inline mr-0.5" />{fi.site.nom}
-                  </Link>
-                )}
-                {fi.submittedAt && <span>Soumise le {formatDate(fi.submittedAt)}</span>}
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {canValidate && (
-                <Button
-                  size="sm"
-                  className="h-8 text-xs bg-green-600 hover:bg-green-700"
-                  onClick={() => validateMut.mutate(fi.id)}
-                  disabled={validateMut.isPending}
-                >
-                  <CheckCircle2 className="h-3 w-3 mr-1" /> Valider
-                </Button>
-              )}
-              <Link to={`/field-interventions/${fi.id}`}>
-                <Button variant="outline" size="sm" className="h-8 text-xs">
-                  Voir <ChevronRight className="h-3 w-3 ml-0.5" />
-                </Button>
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <div className="relative flex-1 min-w-48">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input placeholder="Client ou site…" className="pl-8 h-9" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        </div>
+        <Select value={statut} onValueChange={(v) => { setStatut(v); setPage(1); }}>
+          <SelectTrigger className="w-44 h-9"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="tous">Tous les statuts</SelectItem>
+            <SelectItem value="DRAFT,IN_PROGRESS">En cours</SelectItem>
+            <SelectItem value="SUBMITTED">À valider</SelectItem>
+            <SelectItem value="VALIDATED">Validées</SelectItem>
+            <SelectItem value="CANCELLED">Annulées</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={type} onValueChange={(v) => { setType(v); setPage(1); }}>
+          <SelectTrigger className="w-48 h-9"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="tous">Opérations et visites</SelectItem>
+            <SelectItem value="OPERATION">Opérations</SelectItem>
+            <SelectItem value="VISITE">Visites de contrôle</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center justify-center h-32">
+          <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
+        </div>
+      ) : items.length === 0 ? (
+        <Card><CardContent className="flex flex-col items-center justify-center py-10 text-muted-foreground">
+          <ClipboardCheck className="h-8 w-8 mb-2" /><p className="text-sm">Aucune fiche trouvée</p>
+        </CardContent></Card>
+      ) : (
+        <div className="rounded-xl border bg-white divide-y">
+          {items.map((fi) => {
+            const cfg = FI_STATUT_CONFIG[fi.statut];
+            return (
+              <Link key={fi.id} to={`/field-interventions/${fi.id}`} className="flex items-center gap-3 px-3 py-2.5 hover:bg-gray-50">
+                <div className="w-24 shrink-0 text-sm font-medium tabular-nums">{formatDate(fi.dateIntervention)}</div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm truncate">
+                    <span className="text-gray-500">{fi.client?.nomEntreprise} › </span>{fi.site?.nom}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {fi.type === 'OPERATION' ? 'Opération' : 'Visite de contrôle'}{fi._count ? ` · ${fi._count.controls} dispositifs` : ''}
+                  </p>
+                </div>
+                <Badge className={cn('text-xs shrink-0', cfg.color)}>{cfg.label}</Badge>
+                <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
               </Link>
-            </div>
-          </CardContent>
-        </Card>
-      ))}
+            );
+          })}
+        </div>
+      )}
+
+      {pages > 1 && (
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-muted-foreground">{total} fiches</span>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Précédent</Button>
+            <span className="tabular-nums">{page} / {pages}</span>
+            <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Suivant</Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -376,9 +302,9 @@ function ClientsSitesList() {
                             )}
                           </div>
                         </div>
-                        <Link to={`/sites/${site.id}`}>
+                        <Link to={`/sites/${site.id}?tab=rapports`}>
                           <Button variant="outline" size="sm" className="h-7 text-xs gap-1 shrink-0">
-                            Zoning & Terrain
+                            Rapports du site <ChevronRight className="h-3 w-3" />
                           </Button>
                         </Link>
                       </div>
@@ -387,168 +313,6 @@ function ClientsSitesList() {
                 ) : (
                   <p className="text-xs text-muted-foreground pl-6">Aucun site pour ce client</p>
                 )}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// L'onglet Rapports suit le planning : toutes les opérations RÉALISÉES (contrat →
-// planning), regroupées site par site, pour que l'assistante puisse croiser les
-// données terrain et éditer le rapport de chaque site.
-function RapportsList() {
-  const { canDo } = useAuthStore();
-  const [search, setSearch] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-
-  const { data, isLoading } = useQuery({
-    queryKey: ['planning-operations-realisees', dateFrom, dateTo],
-    queryFn: () =>
-      interventionsApi.list({
-        type: 'OPERATION',
-        statut: 'REALISEE',
-        dateDebut: dateFrom || undefined,
-        dateFin: dateTo || undefined,
-        sort: 'desc',
-        limit: 300,
-      }),
-  });
-  const items: Intervention[] = data?.interventions ?? [];
-
-  const startMut = useMutation({
-    mutationFn: (interventionId: string) => interventionsApi.startFieldReport(interventionId),
-    onSuccess: (fi: FieldIntervention) => {
-      qc.invalidateQueries({ queryKey: ['planning-operations-realisees'] });
-      navigate(`/field-interventions/${fi.id}`);
-    },
-    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors du démarrage de la fiche terrain'),
-  });
-
-  const filtered = search
-    ? items.filter((pi) =>
-        pi.site?.nom?.toLowerCase().includes(search.toLowerCase()) ||
-        pi.client?.nomEntreprise?.toLowerCase().includes(search.toLowerCase())
-      )
-    : items;
-
-  // Regroupement site par site (conserve l'ordre du plus récent au plus ancien)
-  const bySite = new Map<string, { site: Intervention['site']; client: Intervention['client']; ops: Intervention[] }>();
-  for (const pi of filtered) {
-    const key = pi.siteId || pi.id;
-    if (!bySite.has(key)) bySite.set(key, { site: pi.site, client: pi.client, ops: [] });
-    bySite.get(key)!.ops.push(pi);
-  }
-  const groups = Array.from(bySite.values());
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
-        <div className="relative flex-1 min-w-48">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Rechercher un site ou un client..."
-            className="pl-8 h-9"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <Input type="date" className="w-36 h-9 text-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} title="Réalisée depuis le" />
-        <Input type="date" className="w-36 h-9 text-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} title="Réalisée jusqu'au" />
-        {(search || dateFrom || dateTo) && (
-          <Button variant="ghost" size="sm" className="h-9 text-muted-foreground" onClick={() => { setSearch(''); setDateFrom(''); setDateTo(''); }}>
-            Effacer
-          </Button>
-        )}
-      </div>
-
-      {isLoading ? (
-        <div className="flex items-center justify-center h-40">
-          <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
-        </div>
-      ) : groups.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-            <FileText className="h-10 w-10 mb-3" />
-            <p className="font-medium">Aucune opération réalisée</p>
-            <p className="text-sm mt-1">Les rapports suivent les opérations marquées réalisées dans le planning.</p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-4">
-          {groups.map((group) => (
-            <Card key={group.site?.id ?? group.ops[0].id}>
-              <CardContent className="pt-4 pb-4 space-y-3">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="font-semibold text-sm flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-blue-600" />
-                    {group.client?.nomEntreprise}
-                    {group.site && (
-                      <>
-                        <span className="text-muted-foreground font-normal">›</span>
-                        <MapPin className="h-3.5 w-3.5 text-blue-600" />
-                        {group.site.nom}
-                      </>
-                    )}
-                    <Badge variant="secondary" className="text-xs">{group.ops.length}</Badge>
-                  </div>
-                  {group.site && (
-                    <Link to={`/sites/${group.site.id}?tab=rapports`}>
-                      <Button variant="outline" size="sm" className="h-7 text-xs gap-1">
-                        Rapport du site <ChevronRight className="h-3 w-3" />
-                      </Button>
-                    </Link>
-                  )}
-                </div>
-
-                <div className="grid gap-2">
-                  {group.ops.map((pi) => {
-                    const fi = pi.fieldIntervention;
-                    return (
-                      <div
-                        key={pi.id}
-                        className="flex items-center justify-between gap-3 p-2.5 rounded-lg border bg-gray-50"
-                      >
-                        <div className="flex items-center gap-2 flex-wrap text-sm">
-                          <span className="font-medium">{formatDate(pi.dateRealisee || pi.datePrevue)}</span>
-                          {!fi && (
-                            <Badge variant="outline" className="text-xs text-orange-600 border-orange-300 bg-orange-50">Fiche terrain manquante</Badge>
-                          )}
-                          {fi && fi.statut !== 'VALIDATED' && (
-                            <Badge className={cn('text-xs', FI_STATUT_CONFIG[fi.statut].color)}>
-                              Fiche {FI_STATUT_CONFIG[fi.statut].label.toLowerCase()}
-                            </Badge>
-                          )}
-                          {fi && fi.statut === 'VALIDATED' && (
-                            <Badge className="text-xs bg-amber-100 text-amber-700">Rapport à générer</Badge>
-                          )}
-                        </div>
-                        {!fi && canDo('realiserIntervention') ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs border-orange-300 text-orange-700 hover:bg-orange-50"
-                            disabled={startMut.isPending}
-                            onClick={() => startMut.mutate(pi.id)}
-                          >
-                            Créer la fiche
-                          </Button>
-                        ) : fi ? (
-                          <Link to={`/field-interventions/${fi.id}`}>
-                            <Button variant="outline" size="sm" className="h-7 text-xs">
-                              Voir la fiche <ChevronRight className="h-3 w-3 ml-0.5" />
-                            </Button>
-                          </Link>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
               </CardContent>
             </Card>
           ))}

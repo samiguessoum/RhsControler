@@ -563,6 +563,7 @@ router.post('/control-statuses', authMiddleware, canDo('manageSettings'), zoning
 router.patch('/control-statuses/:id', authMiddleware, canDo('manageSettings'), zoningController.updateControlStatus);
 
 // ============ INTERVENTIONS TERRAIN ============
+router.get('/field-interventions/a-faire', authMiddleware, fieldInterventionController.aFaire);
 router.get('/field-interventions', authMiddleware, fieldInterventionController.list);
 router.get('/field-interventions/:id', authMiddleware, fieldInterventionController.get);
 router.post('/field-interventions', authMiddleware, fieldInterventionController.create);

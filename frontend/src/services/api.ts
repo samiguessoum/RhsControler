@@ -6,6 +6,7 @@ import type {
   Contrat,
   FichePrevisionnelleOptions,
   HistoriqueFicheSite,
+  FichesAFaire,
   Intervention,
   Prestation,
   DashboardStats,
@@ -1722,9 +1723,14 @@ export const zoningApi = {
 export const fieldInterventionsApi = {
   list: async (params?: {
     siteId?: string; clientId?: string; statut?: string; type?: string;
-    dateFrom?: string; dateTo?: string; page?: number; limit?: number;
+    dateFrom?: string; dateTo?: string; search?: string; page?: number; limit?: number;
   }) => {
     const { data } = await api.get('/field-interventions', { params });
+    return data;
+  },
+  /** Tout ce qui attend une action : visites réalisées sans fiche, fiches en cours, fiches à valider. */
+  aFaire: async (siteId?: string): Promise<FichesAFaire> => {
+    const { data } = await api.get('/field-interventions/a-faire', { params: { siteId } });
     return data;
   },
   get: async (id: string): Promise<FieldIntervention> => {

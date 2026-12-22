@@ -234,6 +234,7 @@ export function FieldInterventionDetailPage() {
         await fieldInterventionsApi.upsertControls(id!, buildSinglePayload(deviceId, state));
         if (pendingDevices.current.get(deviceId) === version) pendingDevices.current.delete(deviceId);
         qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] });
       } catch (err: any) {
         toast.error(err?.response?.data?.error || "Erreur lors de l'enregistrement");
       }
@@ -255,6 +256,7 @@ export function FieldInterventionDetailPage() {
         if (pendingDevices.current.get(d) === versions.get(d)) pendingDevices.current.delete(d);
       }
       qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] });
     } catch (err: any) {
       toast.error(err?.response?.data?.error || "Erreur lors de l'enregistrement");
     } finally {
@@ -308,6 +310,7 @@ export function FieldInterventionDetailPage() {
         }).then(() => {
           if (pendingSimpleChecks.current.get(key) === version) pendingSimpleChecks.current.delete(key);
           qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] });
         }).catch((err: any) => toast.error(err?.response?.data?.error || 'Erreur lors de l\'enregistrement'));
       }, 800);
       return next;
@@ -321,6 +324,7 @@ export function FieldInterventionDetailPage() {
       // La liste enregistrée devient la référence : la prochaine actualisation peut la remplacer
       lastSyncedProducts.current = JSON.stringify(payload);
       qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] });
       toast.success('Produits enregistrés');
     },
     onError: (error: any) => toast.error(error?.response?.data?.error || "Erreur lors de l'enregistrement des produits"),
@@ -334,6 +338,7 @@ export function FieldInterventionDetailPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] });
       qc.invalidateQueries({ queryKey: ['field-interventions-all'] });
       toast.success('Fiche terrain soumise');
     },
@@ -362,13 +367,15 @@ export function FieldInterventionDetailPage() {
 
   const validateMutation = useMutation({
     mutationFn: () => fieldInterventionsApi.validate(id!),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] }); toast.success('Fiche validée'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] }); toast.success('Fiche validée'); },
     onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la validation'),
   });
 
   const cancelMutation = useMutation({
     mutationFn: () => fieldInterventionsApi.cancel(id!),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] }); toast.success('Fiche annulée'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] }); toast.success('Fiche annulée'); },
     onError: (error: any) => toast.error(error?.response?.data?.error || "Erreur lors de l'annulation"),
   });
 
@@ -378,6 +385,7 @@ export function FieldInterventionDetailPage() {
     mutationFn: () => fieldInterventionsApi.devalider(id!, motifDevalidation.trim() || undefined),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] });
       setShowDevalider(false);
       setMotifDevalidation('');
       toast.success('Validation annulée — la fiche est de nouveau « soumise »');
@@ -387,7 +395,8 @@ export function FieldInterventionDetailPage() {
 
   const rejectMutation = useMutation({
     mutationFn: () => fieldInterventionsApi.reject(id!),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] }); toast.success('Fiche renvoyée au technicien pour correction'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['field-intervention', id] });
+      qc.invalidateQueries({ queryKey: ['fiches-a-faire'] }); toast.success('Fiche renvoyée au technicien pour correction'); },
     onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors du renvoi'),
   });
 
@@ -434,6 +443,28 @@ export function FieldInterventionDetailPage() {
   const statutConfig = FI_STATUT_CONFIG[fi.statut];
   const StatutIcon = statutConfig.icon;
 
+  // ── Avancement : dispositifs renseignés, par onglet et au total ──
+  const estRempli = (d: any) => {
+    const s = controls[d.id];
+    return !!(s?.statusCode || s?.observation || Object.values(s?.insectCounts ?? {}).some((v: any) => v > 0));
+  };
+  const dispositifsDe = (cat: Category): any[] => devicesByType
+    .filter((g) => (cat === 'boites' ? isBoite(g.config.mode) : cat === 'fk' ? g.config.mode === 'COMPTAGE' : cat === 'goliath' ? g.config.mode === 'GOLIATH' : false))
+    .flatMap((g) => g.devices);
+  const avancement = (['boites', 'fk', 'goliath'] as Category[]).map((cat) => {
+    const liste = dispositifsDe(cat);
+    return { cat, total: liste.length, remplis: liste.filter(estRempli).length, premierVide: liste.find((d) => !estRempli(d)) };
+  });
+  const totalDispositifs = avancement.reduce((s, a) => s + a.total, 0);
+  const totalRemplis = avancement.reduce((s, a) => s + a.remplis, 0);
+  const allerAuProchain = () => {
+    // D'abord dans l'onglet ouvert, sinon dans le premier onglet qui a encore un dispositif vide
+    const cible = avancement.find((a) => a.cat === activeCategory && a.premierVide) ?? avancement.find((a) => a.premierVide);
+    if (!cible?.premierVide) return;
+    setActiveCategory(cible.cat);
+    setTimeout(() => document.getElementById(`dispositif-${cible.premierVide.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
+
   // ── Rendu d'une carte dispositif ────────────────────────────
   const renderDeviceCard = (device: any) => {
     const state = controls[device.id] ?? { statusCode: '', observation: '', insectCounts: {} };
@@ -444,7 +475,7 @@ export function FieldInterventionDetailPage() {
     const typeConfig = deviceTypes.get(device.type);
 
     return (
-      <Card key={device.id} className={cn('overflow-hidden', hasContent ? 'border-2 border-blue-300' : 'border border-gray-200')}>
+      <Card key={device.id} id={`dispositif-${device.id}`} className={cn('overflow-hidden scroll-mt-24', hasContent ? 'border-2 border-blue-300' : 'border border-gray-200')}>
         {/* En-tête : numéro + type */}
         <div className={cn('flex items-center gap-4 px-4 py-3', hasContent ? 'bg-blue-50' : 'bg-gray-50')}>
           {/* Badge type */}
@@ -860,10 +891,36 @@ export function FieldInterventionDetailPage() {
         </div>
       )}
 
+      {/* Avancement global + accès direct au prochain dispositif à remplir */}
+      {totalDispositifs > 0 && fi.statut !== 'CANCELLED' && (
+        <div className="sticky top-0 z-10 -mx-3 sm:mx-0 px-3 sm:px-4 py-2.5 bg-white/95 backdrop-blur border-b sm:border sm:rounded-xl flex items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-baseline justify-between text-xs mb-1">
+              <span className="font-semibold text-gray-700">
+                {totalRemplis === totalDispositifs ? 'Tous les dispositifs sont renseignés' : `${totalRemplis} / ${totalDispositifs} dispositifs renseignés`}
+              </span>
+              <span className="text-gray-400 tabular-nums">{Math.round((totalRemplis / totalDispositifs) * 100)} %</span>
+            </div>
+            <div className="h-2 rounded-full bg-gray-100 overflow-hidden">
+              <div
+                className={cn('h-full rounded-full transition-all', totalRemplis === totalDispositifs ? 'bg-green-500' : 'bg-blue-500')}
+                style={{ width: `${(totalRemplis / totalDispositifs) * 100}%` }}
+              />
+            </div>
+          </div>
+          {isEditable && totalRemplis < totalDispositifs && (
+            <Button size="sm" variant="outline" className="shrink-0 h-9" onClick={allerAuProchain}>
+              Prochain à remplir
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Navigation catégories */}
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
         {CATEGORIES.map(({ key, label }) => {
           const disabled = (key === 'boites' && !hasBoites) || (key === 'fk' && !hasFK);
+          const av = avancement.find((a) => a.cat === key);
           return (
             <button
               key={key}
@@ -879,6 +936,16 @@ export function FieldInterventionDetailPage() {
               )}
             >
               {label}
+              {av && av.total > 0 && (
+                <span className={cn(
+                  'ml-1.5 text-[11px] font-bold rounded-full px-1.5 py-0.5',
+                  av.remplis === av.total
+                    ? (activeCategory === key ? 'bg-white/25 text-white' : 'bg-green-100 text-green-700')
+                    : (activeCategory === key ? 'bg-white/25 text-white' : 'bg-gray-100 text-gray-600'),
+                )}>
+                  {av.remplis === av.total ? '✓' : `${av.remplis}/${av.total}`}
+                </span>
+              )}
             </button>
           );
         })}

@@ -2323,6 +2323,13 @@ export interface FieldIntervention {
   _count?: { controls: number; products: number; reports: number };
 }
 
+export interface FichesAFaire {
+  compteurs: { manquantes: number; enCours: number; aValider: number; valideesCeMois: number };
+  manquantes: Array<Intervention & { zoningActif: boolean }>;
+  enCours: FieldIntervention[];
+  aValider: FieldIntervention[];
+}
+
 export interface FieldInterventionEvent {
   id: string;
   action: 'SOUMISSION' | 'VALIDATION' | 'DEVALIDATION' | 'RENVOI' | 'ANNULATION' | 'MODIFICATION' | string;

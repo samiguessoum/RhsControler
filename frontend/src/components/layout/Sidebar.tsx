@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useFichesAFaire } from '@/components/rapports/FichesAFaire';
 import {
   LayoutDashboard,
   Calendar,
@@ -92,6 +93,10 @@ export function Sidebar({ stats, mobileOpen = false, onMobileClose }: SidebarPro
 
   const unreadCount = (unreadData as any)?.total ?? 0;
 
+  // Fiches terrain à créer / terminer / valider (même requête que la page Terrain & Rapports)
+  const { data: aFaire } = useFichesAFaire();
+  const nbAFaire = aFaire ? aFaire.compteurs.manquantes + aFaire.compteurs.enCours + aFaire.compteurs.aValider : 0;
+
   const topItems: NavItem[] = [
     { to: '/', icon: LayoutDashboard, label: 'Dashboard', show: !isTeamOnly },
     { to: '/messagerie', icon: Inbox, label: 'Messagerie', badge: unreadCount || undefined, badgeVariant: 'default' as const, show: !isTeamOnly },
@@ -103,7 +108,7 @@ export function Sidebar({ stats, mobileOpen = false, onMobileClose }: SidebarPro
       badgeVariant: 'warning' as const,
       show: true,
     },
-    { to: '/terrain', icon: ClipboardCheck, label: 'Terrain & Rapports', show: true },
+    { to: '/terrain', icon: ClipboardCheck, label: 'Terrain & Rapports', badge: nbAFaire || undefined, badgeVariant: 'warning' as const, show: true },
     { to: '/tiers', icon: Building2, label: 'Tiers', show: !isTeamOnly },
     { to: '/contrats', icon: FileText, label: 'Contrats', show: !isTeamOnly },
     // Masqué : suivi de quota inachevé (pas de création ni de rattachement des interventions dans l'appli)
