@@ -209,7 +209,7 @@ function ToutesLesFiches() {
                     <span className="text-gray-500">{fi.client?.nomEntreprise} › </span>{fi.site?.nom}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {fi.type === 'OPERATION' ? 'Opération' : 'Visite de contrôle'}{fi._count ? ` · ${fi._count.controls} dispositifs` : ''}
+                    {fi.type === 'OPERATION' ? 'Opération' : 'Visite de contrôle'}{fi._count ? ` · ${fi._count.controls} dispositif${fi._count.controls > 1 ? 's' : ''}` : ''}
                   </p>
                 </div>
                 <Badge className={cn('text-xs shrink-0', cfg.color)}>{cfg.label}</Badge>

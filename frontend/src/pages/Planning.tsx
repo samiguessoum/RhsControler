@@ -2633,6 +2633,11 @@ function CreateInterventionDialog({
       if (duree < 0) duree += 24 * 60; // Handle crossing midnight
     }
 
+    // Une OP / VC se fait sur un site : sans site, pas de fiche terrain possible ensuite
+    if (estTypeContrat && (selectedClient?.sites?.length ?? 0) > 0 && !siteId) {
+      toast.error('Choisissez le site de cette opération (nécessaire pour la fiche terrain)');
+      return;
+    }
     if (estTypeContrat && !contratId) {
       toast.error('Choisissez le contrat de cette opération, ou créez d\'abord le contrat');
       return;
@@ -2732,10 +2737,10 @@ function CreateInterventionDialog({
 
           {sites.length > 0 && (
             <div className="space-y-2">
-              <Label>Site</Label>
+              <Label>Site{estTypeContrat ? ' *' : ''}</Label>
               <Select value={siteId} onValueChange={setSiteId}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Sélectionner un site (optionnel)" />
+                  <SelectValue placeholder={estTypeContrat ? "Sélectionner le site" : "Sélectionner un site (optionnel)"} />
                 </SelectTrigger>
                 <SelectContent>
                   {sites.map((site) => (

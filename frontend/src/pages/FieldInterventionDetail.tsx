@@ -456,6 +456,8 @@ export function FieldInterventionDetailPage() {
     return { cat, total: liste.length, remplis: liste.filter(estRempli).length, premierVide: liste.find((d) => !estRempli(d)) };
   });
   const totalDispositifs = avancement.reduce((s, a) => s + a.total, 0);
+  // Onglet des contrôles OK / Pas OK : nommé d'après les types présents (ex. « Goliath Gel · Tornado »)
+  const nomsOkPasOk = devicesByType.filter((g) => g.config.mode === 'GOLIATH').map((g) => g.config.label).join(' · ');
   const totalRemplis = avancement.reduce((s, a) => s + a.remplis, 0);
   const allerAuProchain = () => {
     // D'abord dans l'onglet ouvert, sinon dans le premier onglet qui a encore un dispositif vide
@@ -935,7 +937,7 @@ export function FieldInterventionDetailPage() {
                 disabled && 'opacity-40 cursor-not-allowed'
               )}
             >
-              {label}
+              {key === 'goliath' && nomsOkPasOk ? nomsOkPasOk : label}
               {av && av.total > 0 && (
                 <span className={cn(
                   'ml-1.5 text-[11px] font-bold rounded-full px-1.5 py-0.5',

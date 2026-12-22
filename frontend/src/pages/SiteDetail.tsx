@@ -1785,7 +1785,7 @@ function RapportsTab({ siteId }: { siteId: string }) {
                 <span className="w-24 text-sm font-medium tabular-nums shrink-0">{formatDate(fi.dateIntervention)}</span>
                 <span className="flex-1 text-sm text-gray-600 truncate">
                   {fi.type === 'OPERATION' ? 'Opération' : 'Visite de contrôle'}
-                  {fi._count ? <span className="text-gray-400"> · {fi._count.controls} dispositifs</span> : null}
+                  {fi._count ? <span className="text-gray-400"> · {fi._count.controls} dispositif{fi._count.controls > 1 ? 's' : ''}</span> : null}
                 </span>
                 <ChevronRight className="h-4 w-4 text-gray-400 shrink-0" />
               </Link>
