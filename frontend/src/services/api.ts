@@ -7,6 +7,7 @@ import type {
   FichePrevisionnelleOptions,
   HistoriqueFicheSite,
   FichesAFaire,
+  ContenuRapport,
   Intervention,
   Prestation,
   DashboardStats,
@@ -1832,8 +1833,8 @@ export const fieldReportsApi = {
     const { data } = await api.post(`/sites/${siteId}/field-reports`, payload);
     return data;
   },
-  download: async (id: string): Promise<Blob> => {
-    const { data } = await api.get(`/field-reports/${id}/download`, { responseType: 'blob' });
+  download: async (id: string, format?: 'docx'): Promise<Blob> => {
+    const { data } = await api.get(`/field-reports/${id}/download`, { responseType: 'blob', params: format ? { format } : undefined });
     return data;
   },
   // Rapports écrits PDF
@@ -1845,11 +1846,16 @@ export const fieldReportsApi = {
     const { data } = await api.get(`/sites/${siteId}/rapport-context`);
     return data;
   },
-  generateWritten: async (siteId: string, payload: { titre: string; contenu: string }) => {
+  /** Rapport écrit pré-rempli à partir d'une fiche terrain (la dernière du site par défaut). */
+  brouillon: async (siteId: string, fieldInterventionId?: string): Promise<{ contenu: ContenuRapport; fieldInterventionId: string | null }> => {
+    const { data } = await api.get(`/sites/${siteId}/rapport-brouillon`, { params: { fieldInterventionId } });
+    return data;
+  },
+  generateWritten: async (siteId: string, payload: { titre?: string; contenu: string | ContenuRapport; fieldInterventionId?: string | null }) => {
     const { data } = await api.post(`/sites/${siteId}/written-reports`, payload);
     return data;
   },
-  updateWritten: async (reportId: string, payload: { titre: string; contenu: string }) => {
+  updateWritten: async (reportId: string, payload: { titre?: string; contenu: string | ContenuRapport }) => {
     const { data } = await api.put(`/field-reports/${reportId}/written`, payload);
     return data;
   },

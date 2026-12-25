@@ -2323,6 +2323,24 @@ export interface FieldIntervention {
   _count?: { controls: number; products: number; reports: number };
 }
 
+// Rapport écrit structuré (produit en Word et en PDF)
+export type BlocRapport =
+  | { type: 'titre'; texte: string }
+  | { type: 'sousTitre'; texte: string }
+  | { type: 'texte'; texte: string }
+  | { type: 'liste'; items: string[] }
+  | { type: 'tableau'; titre?: string; colonnes: string[]; lignes: string[][] }
+  | { type: 'conclusion'; texte: string; items?: string[] };
+
+export interface ContenuRapport {
+  lieuDate: string;
+  destinataire: string;
+  objet: string;
+  introduction: string;
+  produits: { nom: string; lot: string; fabrication: string; peremption: string }[];
+  blocs: BlocRapport[];
+}
+
 export interface FichesAFaire {
   compteurs: { manquantes: number; enCours: number; aValider: number; valideesCeMois: number };
   manquantes: Array<Intervention & { zoningActif: boolean }>;

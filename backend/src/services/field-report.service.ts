@@ -6,6 +6,7 @@ import { prisma } from '../config/database.js';
 import { AppError } from '../lib/errors.js';
 import { formatDateFr as formatDate } from '../utils/date.utils.js';
 import { compareNumeros } from '../utils/natural-sort.js';
+import { cheminLogoEntreprise } from '../utils/logo.js';
 
 // ── Polices ───────────────────────────────────────────────────────────────────
 // Chargement des polices Liberation (installées via apt fonts-liberation)
@@ -88,7 +89,14 @@ function styleTotal(row: ExcelJS.Row) {
   row.eachCell((c) => { c.border = ALL_BORDERS; });
 }
 
+// Logo de l'entreprise en haut de chaque feuille (comme les rapports faits à la main)
+let logoFeuille: { workbook: ExcelJS.Workbook; imageId: number } | null = null;
+
 function addTitle(sheet: ExcelJS.Worksheet, title: string, nbCols: number) {
+  if (logoFeuille && sheet.rowCount === 0) {
+    sheet.addImage(logoFeuille.imageId, { tl: { col: 0, row: 0 }, ext: { width: 240, height: 64 }, editAs: 'oneCell' } as any);
+    for (let i = 0; i < 4; i++) sheet.addRow([]).height = 17;
+  }
   const row = sheet.addRow([title]);
   row.font = { bold: true, size: 12, color: { argb: 'FF1F3864' } };
   row.height = 20;
@@ -367,6 +375,15 @@ export const fieldReportService = {
     const deviceTypes = await prisma.deviceTypeConfig.findMany();
     const typeConfig = new Map(deviceTypes.map((t) => [t.code, t]));
     const SHORT_LABELS: Record<string, string> = { BAIT_STATION: 'Boite', MECHANICAL_TRAP: 'Piège', GLUE_TRAP: 'Colle', FLYING_INSECT_KILLER: 'FK' };
+    // Nom d'un type dans l'Excel : « Désignation Excel » des Paramètres, sinon nom court historique, sinon libellé
+    const nomExcel = (type: string) => typeConfig.get(type)?.designationExcel?.trim() || SHORT_LABELS[type] || typeConfig.get(type)?.label || type;
+    // Nom d'une famille de feuilles (boîtes, FK…) : la désignation du type s'il est seul, sinon celle du type principal
+    const nomFamille = (types: string[], principal: string, defaut: string) => {
+      const uniques = [...new Set(types)];
+      const ref = uniques.length === 1 ? uniques[0] : (typeConfig.has(principal) ? principal : uniques[0]);
+      return (ref && typeConfig.get(ref)?.designationExcel?.trim()) || defaut;
+    };
+    const typesDeMode = (...modes: string[]) => deviceTypes.filter((t) => modes.includes(t.mode)).map((t) => t.code);
 
     // ── Collecte brute ────────────────────────────────────────────────────────
     // inclus : compté dans les synthèses / graphes (case « Compter dans les rapports de tendances »)
@@ -375,6 +392,8 @@ export const fieldReportService = {
 
     const fkRows:    RawFK[]   = [];
     const boiteRows: RawCtrl[] = [];
+    const typesFK = new Set<string>();
+    const typesBoite = new Set<string>();
     // Pièges regroupés par type de dispositif : pièges mécaniques et colles ont chacun leurs feuilles
     const piegeRowsByType = new Map<string, RawCtrl[]>();
 
@@ -395,7 +414,7 @@ export const fieldReportService = {
         const config    = typeConfig.get(type);
         const mode      = config?.mode ?? 'PIEGE';
         // Désignation Excel (Paramètres → Dispositifs), sinon nom court historique, sinon libellé
-        const typeLabel = config?.designationExcel?.trim() || SHORT_LABELS[type] || config?.label || type;
+        const typeLabel = nomExcel(type);
         const inclus    = config?.inclureTendances ?? true;
 
         if (mode === 'COMPTAGE') {
@@ -405,11 +424,13 @@ export const fieldReportService = {
             else counts['Autres'] += ic.count;
           }
           fkRows.push({ visite, date: dateStr, zone, typeLabel, num, counts, obs, inclus });
+          typesFK.add(type);
         } else if (mode === 'GOLIATH') {
           // Goliath : renseigné par l'applicateur sur la fiche terrain, mais absent du rapport de tendance
           continue;
         } else if (mode === 'APPATAGE') {
           boiteRows.push({ visite, date: dateStr, zone, typeLabel, num, etat: ctrl.statusCode ?? '', obs, inclus });
+          typesBoite.add(type);
         } else {
           const list = piegeRowsByType.get(type) ?? [];
           list.push({ visite, date: dateStr, zone, typeLabel, num, etat: ctrl.statusCode ?? '', obs, inclus });
@@ -419,11 +440,28 @@ export const fieldReportService = {
     }
 
     const workbook = new ExcelJS.Workbook();
+    // Nom de feuille Excel valide et unique (31 caractères max, sans [ ] : * ? / \)
+    const nomsPris = new Set<string>();
+    const nomFeuille = (brut: string) => {
+      const base = brut.replace(/[[\]:*?/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Feuille';
+      let nom = base;
+      for (let i = 2; nomsPris.has(nom.toLowerCase()); i++) nom = `${base.slice(0, 28)} ${i}`;
+      nomsPris.add(nom.toLowerCase());
+      return nom;
+    };
     workbook.creator = 'RhsControler';
+    const logo = await cheminLogoEntreprise();
+    logoFeuille = null;
+    if (logo) {
+      const ext = path.extname(logo).slice(1).toLowerCase();
+      if (['png', 'jpeg', 'jpg', 'gif'].includes(ext)) {
+        logoFeuille = { workbook, imageId: workbook.addImage({ filename: logo, extension: (ext === 'jpg' ? 'jpeg' : ext) as 'png' | 'jpeg' | 'gif' }) };
+      }
+    }
     workbook.created = new Date();
 
     // ── 1. LÉGENDE ────────────────────────────────────────────────────────────
-    const shLeg = workbook.addWorksheet('Légende');
+    const shLeg = workbook.addWorksheet(nomFeuille('Légende'));
     shLeg.properties.tabColor = { argb: 'FF1F3864' };
 
     addTitle(shLeg, 'LÉGENDE — ÉTATS DES DISPOSITIFS', 3);
@@ -444,7 +482,13 @@ export const fieldReportService = {
     shLeg.addRow([]);
     addTitle(shLeg, 'TYPES DE DISPOSITIFS', 3);
     styleHeader(shLeg.addRow(['Code', 'Libellé', 'Description']));
-    for (const e of LEGENDE_TYPES) {
+    // Types réellement configurés (Paramètres → Dispositifs), avec leur désignation Excel
+    const legendeTypes = deviceTypes.filter((t) => t.actif && t.mode !== 'GOLIATH').length
+      ? deviceTypes.filter((t) => t.actif && t.mode !== 'GOLIATH')
+          .sort((a, b) => (a.ordre ?? 0) - (b.ordre ?? 0))
+          .map((t) => ({ code: nomExcel(t.code), label: t.label, description: { APPATAGE: 'Station d\'appâtage (feuilles boîtes)', PIEGE: 'Piège (feuilles pièges / colles)', COMPTAGE: 'Destructeur d\'insectes (feuilles FK)' }[t.mode as string] ?? '' }))
+      : LEGENDE_TYPES;
+    for (const e of legendeTypes) {
       const r = shLeg.addRow([e.code, e.label, e.description]);
       r.getCell(1).font = { bold: true, color: { argb: 'FF1F3864' } };
       r.fill = LEG_FILL; r.eachCell((c) => { c.border = ALL_BORDERS; });
@@ -452,9 +496,11 @@ export const fieldReportService = {
     autosize(shLeg);
 
     // ── 2. FK — données brutes ────────────────────────────────────────────────
-    const shFK = workbook.addWorksheet('FK');
+    const nomFK = nomFamille([...typesFK], 'FLYING_INSECT_KILLER', 'FK');
+    const titreFK = nomFK === 'FK' ? 'destructeurs d\'insectes' : nomFK;
+    const shFK = workbook.addWorksheet(nomFeuille(nomFK));
     shFK.properties.tabColor = { argb: 'FF4472C4' };
-    addTitle(shFK, 'Contrôle destructeurs d\'insectes', ESPECES.length + 6);
+    addTitle(shFK, `Contrôle ${titreFK}`, ESPECES.length + 6);
     styleHeader(shFK.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', ...ESPECES, 'Observation']));
     for (const r of fkRows) {
       const row = shFK.addRow([r.visite, r.date, r.zone, r.typeLabel, r.num, ...ESPECES.map((e) => r.counts[e] > 0 ? r.counts[e] : 0), r.obs]);
@@ -464,9 +510,9 @@ export const fieldReportService = {
     autosize(shFK);
 
     // ── 3. FK — synthèse + graphique ─────────────────────────────────────────
-    const shGFK = workbook.addWorksheet('Graph dynamique FK');
+    const shGFK = workbook.addWorksheet(nomFeuille(`Graph dynamique ${nomFK}`));
     shGFK.properties.tabColor = { argb: 'FF4472C4' };
-    addTitle(shGFK, 'Synthèse par zone — Destructeurs d\'insectes', ESPECES.length + 2);
+    addTitle(shGFK, `Synthèse par zone — ${titreFK}`, ESPECES.length + 2);
 
     const fkPRows: { zone: string; key: string; value: number }[] = [];
     for (const r of fkRows.filter((r) => r.inclus)) for (const e of ESPECES) fkPRows.push({ zone: r.zone, key: e, value: r.counts[e] ?? 0 });
@@ -503,7 +549,7 @@ export const fieldReportService = {
     }) => {
       const { rows, tabColor } = opts;
 
-      const shRaw = workbook.addWorksheet(opts.rawName);
+      const shRaw = workbook.addWorksheet(nomFeuille(opts.rawName));
       shRaw.properties.tabColor = { argb: tabColor };
       addTitle(shRaw, opts.rawTitle, 7);
       styleHeader(shRaw.addRow(['Opération / visite', 'Date', 'ZONE', 'Type', 'N°', 'État', 'Observation']));
@@ -515,7 +561,7 @@ export const fieldReportService = {
       autosize(shRaw);
 
       const etats  = [...new Set(rows.filter((r) => r.inclus).map((r) => r.etat).filter(Boolean))].sort();
-      const shG    = workbook.addWorksheet(opts.graphName);
+      const shG    = workbook.addWorksheet(nomFeuille(opts.graphName));
       shG.properties.tabColor = { argb: tabColor };
       addTitle(shG, opts.graphTitle, etats.length + 2);
 
@@ -557,7 +603,7 @@ export const fieldReportService = {
     for (const type of piegeTypes) {
       const meta  = PIEGE_SHEETS[type];
       const label = typeConfig.get(type)?.designationExcel?.trim() || meta?.nom || typeConfig.get(type)?.label || type;
-      const titre = meta?.titre ?? label.toLowerCase();
+      const titre = typeConfig.get(type)?.designationExcel?.trim() || meta?.titre || label.toLowerCase();
       await addEtatSheets({
         rows: piegeRowsByType.get(type) ?? [],
         rawName: label.slice(0, 31),
@@ -571,15 +617,16 @@ export const fieldReportService = {
     }
 
     // ── 5. BOITES ─────────────────────────────────────────────────────────────
+    const nomBoite = nomFamille([...typesBoite].length ? [...typesBoite] : typesDeMode('APPATAGE'), 'BAIT_STATION', '');
     await addEtatSheets({
       rows: boiteRows,
-      rawName: 'Boites',
-      graphName: 'Graph dynamique boite',
+      rawName: (nomBoite || 'Boites').slice(0, 31),
+      graphName: `Graph dynamique ${nomBoite || 'boite'}`.slice(0, 31),
       tabColor: 'FF70AD47',
-      rawTitle: 'Contrôle des boîtes appât',
-      graphTitle: 'Synthèse par zone — Boîtes appât',
-      chartTitle: 'Boîtes appât — états par zone',
-      emptyLabel: 'Aucune boîte',
+      rawTitle: `Contrôle des ${nomBoite || 'boîtes appât'}`,
+      graphTitle: `Synthèse par zone — ${nomBoite || 'Boîtes appât'}`,
+      chartTitle: `${nomBoite || 'Boîtes appât'} — états par zone`,
+      emptyLabel: nomBoite ? `Aucun(e) ${nomBoite}` : 'Aucune boîte',
     });
 
     // ── Sauvegarde ────────────────────────────────────────────────────────────

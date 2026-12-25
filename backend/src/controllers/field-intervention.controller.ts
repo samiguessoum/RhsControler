@@ -912,7 +912,8 @@ export const fieldInterventionController = {
     try {
       const { id } = req.params;
       const report = await prisma.fieldReport.findUnique({ where: { id } });
-      const filePath = report?.xlsxPath ?? report?.pdfPath;
+      // ?format=docx : version Word du rapport écrit
+      const filePath = req.query.format === 'docx' ? report?.docxPath : (report?.xlsxPath ?? report?.pdfPath);
       if (!filePath) throw new AppError(404, 'Rapport introuvable');
 
       const pathMod = await import('path');
@@ -922,6 +923,7 @@ export const fieldInterventionController = {
       const MIME: Record<string, string> = {
         '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         '.pdf':  'application/pdf',
+        '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       };
 
       res.setHeader('Content-Type', MIME[ext] ?? 'application/octet-stream');
@@ -950,6 +952,13 @@ export const fieldInterventionController = {
     try {
       const { siteId } = req.params;
       const { titre, contenu } = req.body;
+      // Rapport structuré (rubriques, listes, tableaux) → Word + PDF
+      if (contenu && typeof contenu === 'object') {
+        const { enregistrerRapport } = await import('../services/rapport-ecrit.service.js');
+        const report = await enregistrerRapport(siteId, contenu, req.user!.id, undefined, req.body.fieldInterventionId);
+        await createAuditLog(req.user!.id, 'CREATE', 'FieldReport', report.id, { after: { titre: report.titre } });
+        return res.status(201).json(report);
+      }
       if (!titre?.trim()) throw new AppError(400, 'Le titre est requis');
       if (!contenu?.trim()) throw new AppError(400, 'Le contenu est requis');
 
@@ -966,14 +975,31 @@ export const fieldInterventionController = {
     try {
       const { id } = req.params;
       const { titre, contenu } = req.body;
-      if (!titre?.trim()) throw new AppError(400, 'Le titre est requis');
-      if (!contenu?.trim()) throw new AppError(400, 'Le contenu est requis');
       const existant = await prisma.fieldReport.findUnique({ where: { id }, select: { siteId: true } });
       if (!existant?.siteId) throw new AppError(404, 'Rapport introuvable');
+      if (contenu && typeof contenu === 'object') {
+        const { enregistrerRapport } = await import('../services/rapport-ecrit.service.js');
+        const report = await enregistrerRapport(existant.siteId, contenu, req.user!.id, id);
+        await createAuditLog(req.user!.id, 'UPDATE', 'FieldReport', id, { after: { titre: report.titre } });
+        return res.json(report);
+      }
+      if (!titre?.trim()) throw new AppError(400, 'Le titre est requis');
+      if (!contenu?.trim()) throw new AppError(400, 'Le contenu est requis');
       const { writtenReportService } = await import('../services/written-report.service.js');
       const report = await writtenReportService.generateWrittenReport(existant.siteId, titre.trim(), contenu.trim(), req.user!.id, id);
       await createAuditLog(req.user!.id, 'UPDATE', 'FieldReport', id, { after: { titre: report.titre } });
       res.json(report);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // GET /api/sites/:siteId/rapport-brouillon?fieldInterventionId=… — rapport pré-rempli depuis une fiche
+  async brouillonRapportEcrit(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const { brouillonRapport } = await import('../services/rapport-ecrit.service.js');
+      const fid = req.query.fieldInterventionId ? String(req.query.fieldInterventionId) : undefined;
+      res.json(await brouillonRapport(req.params.siteId, fid));
     } catch (err) {
       next(err);
     }

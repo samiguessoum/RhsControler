@@ -2253,6 +2253,8 @@ model FieldReport {
   recommandations     String?
   pdfPath             String?
   xlsxPath            String?
+  docxPath            String? // rapport écrit au format Word (modifiable)
+  contenuJson         Json? // rapport écrit structuré (rubriques, listes, tableaux) — permet de le modifier
   generatedById       String
   generatedBy         User               @relation("FIReportGeneratedBy", fields: [generatedById], references: [id])
   generatedAt         DateTime           @default(now())

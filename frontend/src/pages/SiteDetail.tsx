@@ -1,3 +1,4 @@
+import { RapportEcritEditor } from '@/components/rapports/RapportEcritEditor';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -1503,11 +1504,8 @@ function RapportsTab({ siteId }: { siteId: string }) {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [showWrittenEditor, setShowWrittenEditor] = useState(false);
-  const [writtenTitre, setWrittenTitre] = useState('');
-  const [writtenContenu, setWrittenContenu] = useState('');
-  const [contexte, setContexte] = useState<any>(null);
   // Rapport écrit en cours de modification (null = nouveau rapport)
-  const [editingWrittenId, setEditingWrittenId] = useState<string | null>(null);
+  const [editingWritten, setEditingWritten] = useState<any | null>(null);
   const [toutesFiches, setToutesFiches] = useState(false);
 
   const { data: writtenReports = [] } = useQuery<any[]>({
@@ -1538,13 +1536,13 @@ function RapportsTab({ siteId }: { siteId: string }) {
     ...writtenReports.map((r) => ({ ...r, genre: 'pdf' as const })),
   ].sort((a, b) => new Date(b.misAJourLe ?? b.generatedAt).getTime() - new Date(a.misAJourLe ?? a.generatedAt).getTime());
 
-  const telecharger = async (report: any) => {
+  const telecharger = async (report: any, format?: 'docx') => {
     try {
-      const blob = await fieldReportsApi.download(report.id);
+      const blob = await fieldReportsApi.download(report.id, format);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${report.titre ?? 'rapport'}.${report.xlsxPath ? 'xlsx' : 'pdf'}`;
+      a.download = `${(report.titre ?? 'rapport').replace(/[\\/:*?"<>|]/g, '-')}.${format ?? (report.xlsxPath ? 'xlsx' : 'pdf')}`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -1571,68 +1569,18 @@ function RapportsTab({ siteId }: { siteId: string }) {
   };
 
   // ── Rapport écrit ──
-  const resumeDerniereIntervention = (ctx: any) => {
-    const fi = ctx?.lastIntervention;
-    if (!fi) return '';
-    const lignes = [`Intervention du ${fi.date}`];
-    if (fi.techniciens) lignes.push(`Techniciens : ${fi.techniciens}`);
-    if (fi.produits?.length) lignes.push(`Produits utilisés :\n${fi.produits.map((p: string) => `  - ${p}`).join('\n')}`);
-    if (fi.controles) lignes.push(`Contrôles : ${fi.controles.nbOK}/${fi.controles.nbTotal} dispositifs sans anomalie`);
-    if (fi.controles?.nbProblemes > 0) lignes.push(`Dispositifs avec anomalie : ${fi.controles.nbProblemes}`);
-    if (fi.goliath?.nbTotal > 0) lignes.push(`Goliath : ${fi.goliath.nbOK}/${fi.goliath.nbTotal} points OK`);
-    if (ctx.reclamationsOuvertes > 0) lignes.push(`Réclamations ouvertes : ${ctx.reclamationsOuvertes}`);
-    return lignes.join('\n');
+  const openWrittenEdit = (r: any) => { setEditingWritten(r); setShowWrittenEditor(true); };
+  const openWrittenEditor = () => { setEditingWritten(null); setShowWrittenEditor(true); };
+  const onWrittenSaved = (report: any) => {
+    const modif = !!editingWritten;
+    qc.invalidateQueries({ queryKey: ['written-reports', siteId] });
+    qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
+    setShowWrittenEditor(false);
+    setEditingWritten(null);
+    toast.success(modif ? 'Rapport modifié — Word et PDF refaits' : 'Rapport créé en Word et en PDF', {
+      action: report?.id ? { label: 'Télécharger le Word', onClick: () => telecharger(report, report.docxPath ? 'docx' : undefined) } : undefined,
+    });
   };
-
-  const chargerContexte = async () => {
-    try {
-      const ctx = await fieldReportsApi.getContext(siteId);
-      setContexte(ctx);
-      return ctx;
-    } catch {
-      return null;
-    }
-  };
-
-  const openWrittenEdit = async (r: any) => {
-    setEditingWrittenId(r.id);
-    setWrittenTitre(r.titre ?? '');
-    setWrittenContenu(r.conclusion ?? '');
-    setShowWrittenEditor(true);
-    chargerContexte();
-  };
-
-  const openWrittenEditor = async () => {
-    setEditingWrittenId(null);
-    const ctx = await chargerContexte();
-    const today = new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' });
-    setWrittenTitre(`Rapport — ${today}`);
-    // Pré-remplissage : dernier rapport, sinon gabarit avec le résumé de la dernière intervention
-    setWrittenContenu(
-      ctx?.lastWrittenReport?.contenu
-      || [resumeDerniereIntervention(ctx), '', 'Observations :', '', '', 'Recommandations :', ''].filter((l, i) => i > 0 || l).join('\n'),
-    );
-    setShowWrittenEditor(true);
-  };
-
-  const insererTexte = (texte: string) =>
-    setWrittenContenu((c) => (c.trim() ? `${c.replace(/\s+$/, '')}\n\n${texte}` : texte));
-
-  const generateWrittenMut = useMutation({
-    mutationFn: () => editingWrittenId
-      ? fieldReportsApi.updateWritten(editingWrittenId, { titre: writtenTitre, contenu: writtenContenu })
-      : fieldReportsApi.generateWritten(siteId, { titre: writtenTitre, contenu: writtenContenu }),
-    onSuccess: async (report: any) => {
-      qc.invalidateQueries({ queryKey: ['written-reports', siteId] });
-      qc.invalidateQueries({ queryKey: ['site-documents', siteId] });
-      setShowWrittenEditor(false);
-      toast.success(editingWrittenId ? 'Rapport modifié — le PDF a été refait' : 'Rapport PDF créé', {
-        action: report?.id ? { label: 'Télécharger', onClick: () => telecharger(report) } : undefined,
-      });
-      setEditingWrittenId(null);
-    },
-    onError: (error: any) => toast.error(error?.response?.data?.error || 'Erreur lors de la génération'),
-  });
 
   const PERIODES: Array<{ v: PeriodeExcel; l: string }> = [
     { v: 'annee', l: `Année ${new Date().getFullYear()}` },
@@ -1691,9 +1639,10 @@ function RapportsTab({ siteId }: { siteId: string }) {
                 <FileText className="h-5 w-5" />
               </div>
               <div>
-                <p className="font-semibold">Rapport écrit (PDF)</p>
+                <p className="font-semibold">Rapport d'opération (Word + PDF)</p>
                 <p className="text-xs text-muted-foreground">
-                  Observations et recommandations rédigées pour le client. Pré-rempli avec le dernier rapport et la dernière intervention.
+                  Au modèle Rayan Hygiène Services : en-tête, destinataire, objet, produits, rubriques et tableaux.
+                  Pré-rempli à partir de la fiche terrain.
                 </p>
               </div>
             </div>
@@ -1729,7 +1678,7 @@ function RapportsTab({ siteId }: { siteId: string }) {
                     'h-8 w-8 rounded-md flex items-center justify-center shrink-0 text-[10px] font-bold',
                     r.genre === 'excel' ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700',
                   )}>
-                    {r.genre === 'excel' ? 'XLS' : 'PDF'}
+                    {r.genre === 'excel' ? 'XLS' : r.docxPath ? 'DOC' : 'PDF'}
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">
@@ -1760,9 +1709,20 @@ function RapportsTab({ siteId }: { siteId: string }) {
                       <Pencil className="h-3.5 w-3.5 mr-1" /> Modifier
                     </Button>
                   )}
-                  <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => telecharger(r)}>
-                    <Download className="h-3.5 w-3.5 mr-1" /> Télécharger
-                  </Button>
+                  {r.docxPath ? (
+                    <>
+                      <Button variant="outline" size="sm" className="h-8 text-xs" title="Version Word, modifiable" onClick={() => telecharger(r, 'docx')}>
+                        <Download className="h-3.5 w-3.5 mr-1" /> Word
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => telecharger(r)}>
+                        <Download className="h-3.5 w-3.5 mr-1" /> PDF
+                      </Button>
+                    </>
+                  ) : (
+                    <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => telecharger(r)}>
+                      <Download className="h-3.5 w-3.5 mr-1" /> Télécharger
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}
@@ -1800,56 +1760,13 @@ function RapportsTab({ siteId }: { siteId: string }) {
       </div>
 
       {/* ── Éditeur rapport écrit ────────────────────────────── */}
-      <Dialog open={showWrittenEditor} onOpenChange={setShowWrittenEditor}>
-        <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{editingWrittenId ? 'Modifier le rapport écrit' : 'Nouveau rapport écrit'}</DialogTitle>
-            <DialogDescription>
-              {editingWrittenId
-                ? "Le PDF sera refait et remplacera l'ancien ; la date et l'auteur de la modification sont gardés."
-                : 'Pré-rempli avec le dernier rapport ou le résumé de la dernière intervention. Modifiez librement.'}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-1">
-            <div className="space-y-1">
-              <Label>Titre *</Label>
-              <Input value={writtenTitre} onChange={(e) => setWrittenTitre(e.target.value)} placeholder="Rapport d'intervention — Janvier 2027" />
-            </div>
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label>Contenu *</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {contexte?.lastIntervention && (
-                    <Button type="button" variant="outline" size="sm" className="h-7 text-xs"
-                      onClick={() => insererTexte(resumeDerniereIntervention(contexte))}>
-                      + Résumé de la dernière intervention
-                    </Button>
-                  )}
-                  <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => insererTexte('Observations :\n')}>
-                    + Observations
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => insererTexte('Recommandations :\n')}>
-                    + Recommandations
-                  </Button>
-                </div>
-              </div>
-              <textarea
-                className="w-full min-h-[360px] rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring leading-relaxed resize-y"
-                value={writtenContenu}
-                onChange={(e) => setWrittenContenu(e.target.value)}
-                placeholder="Rédigez votre rapport ici…"
-              />
-              <p className="text-xs text-gray-400 text-right">{writtenContenu.trim().split(/\s+/).filter(Boolean).length} mots</p>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowWrittenEditor(false)}>Annuler</Button>
-            <Button onClick={() => generateWrittenMut.mutate()} disabled={!writtenTitre.trim() || !writtenContenu.trim() || generateWrittenMut.isPending}>
-              {generateWrittenMut.isPending ? 'Création du PDF…' : editingWrittenId ? 'Enregistrer et refaire le PDF' : 'Créer le PDF'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RapportEcritEditor
+        siteId={siteId}
+        open={showWrittenEditor}
+        rapport={editingWritten}
+        onClose={() => { setShowWrittenEditor(false); setEditingWritten(null); }}
+        onSaved={onWrittenSaved}
+      />
     </div>
   );
 }
