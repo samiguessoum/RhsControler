@@ -57,7 +57,7 @@ function Ajouter({ index, onAdd }: { index: number; onAdd: (i: number, t: BlocRa
 
 function ListeEditable({ items, onChange, placeholder }: { items: string[]; onChange: (l: string[]) => void; placeholder: string }) {
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5" data-liste>
       {items.map((it, k) => (
         <div key={k} className="flex items-start gap-2">
           <span className="mt-2.5 h-1.5 w-1.5 rounded-full bg-gray-500 shrink-0" />
@@ -66,8 +66,15 @@ function ListeEditable({ items, onChange, placeholder }: { items: string[]; onCh
             value={it}
             placeholder={placeholder}
             onChange={(e) => onChange(items.map((x, j) => (j === k ? e.target.value : x)))}
+            data-ligne={k}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); onChange([...items.slice(0, k + 1), '', ...items.slice(k + 1)]); }
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                const conteneur = e.currentTarget.closest('[data-liste]');
+                onChange([...items.slice(0, k + 1), '', ...items.slice(k + 1)]);
+                // Le curseur passe sur la nouvelle ligne
+                setTimeout(() => (conteneur?.querySelector(`[data-ligne="${k + 1}"]`) as HTMLInputElement | null)?.focus(), 0);
+              }
             }}
           />
           <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => onChange(items.filter((_, j) => j !== k))}>

@@ -21,6 +21,14 @@ import { compareNumeros } from '../utils/natural-sort.js';
 
 // ─── Contenu ─────────────────────────────────────────────────────────────────
 
+/** « piège mécanique » → « pièges mécaniques », « boîte à colle » → « boîtes à colle ». */
+const pluriel = (libelle: string) => {
+  const mots = libelle.split(' ');
+  const de = mots.findIndex((m) => ['à', 'de', "d'", 'du', 'des', '('].includes(m) || m.startsWith('(') || m.startsWith("d'"));
+  const fin = de === -1 ? mots.length : de;
+  return mots.map((m, k) => (k < fin && !/[sxz]$/.test(m) ? `${m}s` : m)).join(' ');
+};
+
 export type BlocRapport =
   | { type: 'titre'; texte: string }          // 1. Dératisation :
   | { type: 'sousTitre'; texte: string }      // ➢ Pièges mécaniques :
@@ -173,7 +181,7 @@ export async function brouillonRapport(siteId: string, fieldInterventionId?: str
         type: 'texte',
         texte: appatage
           ? "L'équipe a retiré les anciens appâts pour les contrôler puis les remplacer par des nouveaux. Les résultats du contrôle sont indiqués sur le fichier Excel en annexe."
-          : `L'équipe a procédé au contrôle des ${(cfg?.label || 'pièges').toLowerCase()}, les résultats sont indiqués sur le fichier Excel en annexe.`,
+          : `L'équipe a procédé au contrôle des ${pluriel((cfg?.label || 'pièges').toLowerCase())}, les résultats sont indiqués sur le fichier Excel en annexe.`,
       });
     }
     const anomalies = rongeurs.filter((c) => (c.statusCode && c.statusCode !== 'RAS') || c.observation?.trim())
