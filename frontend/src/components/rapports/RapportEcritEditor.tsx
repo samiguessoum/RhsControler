@@ -34,6 +34,54 @@ const nouveauBloc = (type: BlocRapport['type']): BlocRapport => {
 
 const zone = 'w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring leading-relaxed resize-y';
 
+function Ajouter({ index, onAdd }: { index: number; onAdd: (i: number, t: BlocRapport['type']) => void }) {
+  return (
+    <div className="group relative flex items-center justify-center py-1">
+      <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-transparent group-hover:border-gray-300" />
+      <div className="relative flex flex-wrap justify-center gap-1 opacity-40 group-hover:opacity-100 transition-opacity">
+        {TYPES_BLOCS.map((t) => (
+          <button
+            key={t.type}
+            type="button"
+            title={`Ajouter : ${t.label} (${t.aide})`}
+            onClick={() => onAdd(index, t.type)}
+            className="flex items-center gap-1 rounded-full border bg-white px-2 py-0.5 text-[11px] text-gray-600 hover:border-blue-400 hover:text-blue-700"
+          >
+            <Plus className="h-3 w-3" />{t.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ListeEditable({ items, onChange, placeholder }: { items: string[]; onChange: (l: string[]) => void; placeholder: string }) {
+  return (
+    <div className="space-y-1.5">
+      {items.map((it, k) => (
+        <div key={k} className="flex items-start gap-2">
+          <span className="mt-2.5 h-1.5 w-1.5 rounded-full bg-gray-500 shrink-0" />
+          <Input
+            className="h-8 text-sm"
+            value={it}
+            placeholder={placeholder}
+            onChange={(e) => onChange(items.map((x, j) => (j === k ? e.target.value : x)))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); onChange([...items.slice(0, k + 1), '', ...items.slice(k + 1)]); }
+            }}
+          />
+          <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => onChange(items.filter((_, j) => j !== k))}>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      ))}
+      <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => onChange([...items, ''])}>
+        <Plus className="h-3 w-3 mr-1" /> Ajouter une ligne
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Rapport écrit sur le modèle du bureau (logo, date, destinataire, OBJET, produits, rubriques numérotées,
  * listes, tableaux, conclusions). Pré-rempli à partir d'une fiche terrain ; produit un Word et un PDF.
@@ -120,50 +168,6 @@ export function RapportEcritEditor({
 
   // Numérotation affichée comme dans le document (1., 2., …)
   let numero = 0;
-
-  const Ajouter = ({ index }: { index: number }) => (
-    <div className="group relative flex items-center justify-center py-1">
-      <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-transparent group-hover:border-gray-300" />
-      <div className="relative flex flex-wrap justify-center gap-1 opacity-40 group-hover:opacity-100 transition-opacity">
-        {TYPES_BLOCS.map((t) => (
-          <button
-            key={t.type}
-            type="button"
-            title={`Ajouter : ${t.label} (${t.aide})`}
-            onClick={() => insererBloc(index, t.type)}
-            className="flex items-center gap-1 rounded-full border bg-white px-2 py-0.5 text-[11px] text-gray-600 hover:border-blue-400 hover:text-blue-700"
-          >
-            <Plus className="h-3 w-3" />{t.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-
-  const ListeEditable = ({ items, onChange, placeholder }: { items: string[]; onChange: (l: string[]) => void; placeholder: string }) => (
-    <div className="space-y-1.5">
-      {items.map((it, k) => (
-        <div key={k} className="flex items-start gap-2">
-          <span className="mt-2.5 h-1.5 w-1.5 rounded-full bg-gray-500 shrink-0" />
-          <Input
-            className="h-8 text-sm"
-            value={it}
-            placeholder={placeholder}
-            onChange={(e) => onChange(items.map((x, j) => (j === k ? e.target.value : x)))}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); onChange([...items.slice(0, k + 1), '', ...items.slice(k + 1)]); }
-            }}
-          />
-          <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => onChange(items.filter((_, j) => j !== k))}>
-            <X className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-      ))}
-      <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={() => onChange([...items, ''])}>
-        <Plus className="h-3 w-3 mr-1" /> Ajouter une ligne
-      </Button>
-    </div>
-  );
 
   const renderBloc = (b: BlocRapport, i: number) => {
     const meta = TYPES_BLOCS.find((t) => t.type === b.type)!;
@@ -270,7 +274,7 @@ export function RapportEcritEditor({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-4xl max-h-[94vh] overflow-y-auto">
+      <DialogContent className="max-w-4xl max-h-[94vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
         <DialogHeader>
           <DialogTitle>{rapport ? 'Modifier le rapport' : "Rapport d'opération"}</DialogTitle>
           <DialogDescription>
@@ -379,11 +383,11 @@ export function RapportEcritEditor({
               Rubriques numérotées automatiquement. Survolez l'espace entre deux éléments pour en insérer un (rubrique, liste, tableau…).
             </p>
             <div className="rounded-xl bg-gray-50 p-2">
-              <Ajouter index={0} />
+              <Ajouter index={0} onAdd={insererBloc} />
               {contenu.blocs.map((b, i) => (
                 <div key={i}>
                   {renderBloc(b, i)}
-                  <Ajouter index={i + 1} />
+                  <Ajouter index={i + 1} onAdd={insererBloc} />
                 </div>
               ))}
               {contenu.blocs.length === 0 && (
@@ -393,7 +397,7 @@ export function RapportEcritEditor({
           </div>
         </div>
 
-        <DialogFooter className="sticky bottom-0 bg-white pt-3 border-t">
+        <DialogFooter className="sticky -bottom-6 -mx-6 -mb-6 px-6 py-3 bg-white border-t z-10">
           <Button variant="outline" onClick={onClose}>Annuler</Button>
           <Button onClick={enregistrer} disabled={enregistrement || chargement}>
             {enregistrement ? 'Création des documents…' : rapport ? 'Enregistrer (Word + PDF)' : 'Créer le rapport (Word + PDF)'}

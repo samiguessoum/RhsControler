@@ -276,8 +276,12 @@ export async function brouillonRapport(siteId: string, fieldInterventionId?: str
     contenu: {
       lieuDate,
       destinataire,
-      objet: `Rapport de l'opération de ${ops} effectuée au niveau du site ${nomSite} ${fmt(dateFi)}.`,
-      introduction: `En date du ${fmt(dateFi)}, l'équipe technique de ${societe} a réalisé au niveau du site ${nomSite} les opérations de ${ops} dont voici le détail :`,
+      objet: fi?.type === 'VISITE'
+        ? `Rapport de la visite de contrôle (${ops}) effectuée au niveau du site ${nomSite} le ${fmt(dateFi)}.`
+        : `Rapport de l'opération de ${ops} effectuée au niveau du site ${nomSite} le ${fmt(dateFi)}.`,
+      introduction: fi?.type === 'VISITE'
+        ? `En date du ${fmt(dateFi)}, l'équipe technique de ${societe} a effectué au niveau du site ${nomSite} une visite de contrôle (${ops}) dont voici le détail :`
+        : `En date du ${fmt(dateFi)}, l'équipe technique de ${societe} a réalisé au niveau du site ${nomSite} les opérations de ${ops} dont voici le détail :`,
       produits,
       blocs,
     },
