@@ -1515,7 +1515,7 @@ export interface Commande {
     dateBonLivraison?: string;
     dateLivraisonEffective?: string;
     createdBy?: { nom: string; prenom: string };
-    lignes?: { libelle?: string; quantiteCommandee?: number; quantiteLivree: number; unite?: string }[];
+    lignes?: { commandeLigneId?: string | null; libelle?: string; quantiteCommandee?: number; quantiteLivree: number; unite?: string }[];
   }[];
   factures?: { id: string; ref: string; statut: string; totalTTC: number }[];
   createdBy?: { id: string; nom: string; prenom: string };

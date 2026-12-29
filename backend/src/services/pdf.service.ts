@@ -1161,8 +1161,20 @@ function drawDevisTotals(doc: PDFKit.PDFDocument, document: DocumentBase, y: num
   // Calcul du taux TVA moyen pour affichage
   const tvaRate = n(document.totalHT) !== 0 ? Math.round((n(document.totalTVA) / n(document.totalHT)) * 100) : 19;
 
+  // Remise globale : on affiche le HT avant remise et le montant déduit
+  const htBrut = (document.lignes ?? []).reduce((t, l) => t + n(l.totalHT), 0);
+  const remise = Math.abs(htBrut) - Math.abs(n(document.totalHT));
+  const aRemise = (n(document.remiseGlobalPct) > 0 || n(document.remiseGlobalMontant) > 0) && Math.abs(remise) >= 0.005;
+  const labelRemise = n(document.remiseGlobalPct) > 0 && !(n(document.remiseGlobalMontant) > 0)
+    ? `Remise ${n(document.remiseGlobalPct).toLocaleString('fr-FR')}%`
+    : 'Remise';
+
   const rows = [
-    { label: 'Total HT', value: formatMontant(n(document.totalHT)), bold: false },
+    ...(aRemise ? [
+      { label: 'Total HT avant remise', value: formatMontant(Math.abs(htBrut)), bold: false },
+      { label: labelRemise, value: `- ${formatMontant(remise)}`, bold: false },
+    ] : []),
+    { label: aRemise ? 'Total HT après remise' : 'Total HT', value: formatMontant(n(document.totalHT)), bold: false },
     { label: `Total TVA ${tvaRate}%`, value: formatMontant(n(document.totalTVA)), bold: false },
     { label: 'Total TTC', value: formatMontant(n(document.totalTTC)), bold: true },
   ];
@@ -1590,6 +1602,8 @@ interface BonLivraisonLigneDoc {
   description?: string | null;
   quantiteCommandee?: number;
   quantiteLivree: number;
+  /** Livré par les BL précédents de la même commande */
+  quantiteDejaLivree?: number;
   unite?: string | null;
   prixUnitaireHT: number;
   tauxTVA: number;
@@ -1726,14 +1740,15 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       }
 
       // ── Tableau des lignes ───────────────────────────────────────────────────
-      // Colonnes : Désignation | Qté commandée | Qté ce BL | Restant | Unité
-      const cols = { designation: 270, qteCmd: 65, qteLiv: 65, qteRest: 65, unite: tableW - 270 - 65 - 65 - 65 };
+      // Colonnes : Désignation | Qté commandée | Déjà livré | Qté ce BL | Restant | Unité
+      const cols = { designation: 215, qteCmd: 62, qteDeja: 62, qteLiv: 62, qteRest: 62, unite: tableW - 215 - 62 * 4 };
       const xCols = {
         designation: margin,
         qteCmd: margin + cols.designation,
-        qteLiv: margin + cols.designation + cols.qteCmd,
-        qteRest: margin + cols.designation + cols.qteCmd + cols.qteLiv,
-        unite: margin + cols.designation + cols.qteCmd + cols.qteLiv + cols.qteRest,
+        qteDeja: margin + cols.designation + cols.qteCmd,
+        qteLiv: margin + cols.designation + cols.qteCmd + cols.qteDeja,
+        qteRest: margin + cols.designation + cols.qteCmd + cols.qteDeja + cols.qteLiv,
+        unite: margin + cols.designation + cols.qteCmd + cols.qteDeja + cols.qteLiv + cols.qteRest,
       };
 
       let tableY = afterPartiesY + 10;
@@ -1746,6 +1761,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       doc.rect(margin, tableY, tableW, 22).fillColor('#e5e7eb').fill();
       doc.lineWidth(1).strokeColor('#6b7280').rect(margin, tableY, tableW, 22).stroke();
       doc.moveTo(xCols.qteCmd, tableY).lineTo(xCols.qteCmd, tableY + 22).stroke();
+      doc.moveTo(xCols.qteDeja, tableY).lineTo(xCols.qteDeja, tableY + 22).stroke();
       doc.moveTo(xCols.qteLiv, tableY).lineTo(xCols.qteLiv, tableY + 22).stroke();
       doc.moveTo(xCols.qteRest, tableY).lineTo(xCols.qteRest, tableY + 22).stroke();
       doc.moveTo(xCols.unite, tableY).lineTo(xCols.unite, tableY + 22).stroke();
@@ -1753,7 +1769,8 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
       doc.font('Helvetica-Bold').fontSize(9).fillColor('#111827');
       doc.text('Désignation', xCols.designation + 5, tableY + 7, { width: cols.designation - 10 });
       doc.text('Qté cmd.', xCols.qteCmd + 5, tableY + 7, { width: cols.qteCmd - 10, align: 'center' });
-      doc.text('Qté livrée', xCols.qteLiv + 5, tableY + 7, { width: cols.qteLiv - 10, align: 'center' });
+      doc.text('Déjà livré', xCols.qteDeja + 3, tableY + 7, { width: cols.qteDeja - 6, align: 'center' });
+      doc.text('Ce BL', xCols.qteLiv + 5, tableY + 7, { width: cols.qteLiv - 10, align: 'center' });
       doc.text('Restant', xCols.qteRest + 5, tableY + 7, { width: cols.qteRest - 10, align: 'center' });
       doc.text('Unité', xCols.unite + 5, tableY + 7, { width: cols.unite - 10, align: 'center' });
 
@@ -1773,6 +1790,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
 
         doc.rect(margin, tableY, tableW, rowH).lineWidth(0.8).strokeColor('#9ca3af').stroke();
         doc.moveTo(xCols.qteCmd, tableY).lineTo(xCols.qteCmd, tableY + rowH).stroke();
+        doc.moveTo(xCols.qteDeja, tableY).lineTo(xCols.qteDeja, tableY + rowH).stroke();
         doc.moveTo(xCols.qteLiv, tableY).lineTo(xCols.qteLiv, tableY + rowH).stroke();
         doc.moveTo(xCols.qteRest, tableY).lineTo(xCols.qteRest, tableY + rowH).stroke();
         doc.moveTo(xCols.unite, tableY).lineTo(xCols.unite, tableY + rowH).stroke();
@@ -1785,10 +1803,12 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
         }
 
         const qteCmd = ligne.quantiteCommandee ?? ligne.quantiteLivree;
-        const qteRestante = Math.max(0, qteCmd - n(ligne.quantiteLivree));
+        const qteDeja = n(ligne.quantiteDejaLivree);
+        const qteRestante = Math.max(0, qteCmd - qteDeja - n(ligne.quantiteLivree));
 
         doc.font('Helvetica').fontSize(9).fillColor('#111827');
         doc.text(qteCmd != null ? String(n(qteCmd)) : '—', xCols.qteCmd + 5, tableY + 7, { width: cols.qteCmd - 10, align: 'center' });
+        doc.text(String(qteDeja), xCols.qteDeja + 5, tableY + 7, { width: cols.qteDeja - 10, align: 'center' });
         doc.font('Helvetica-Bold').fillColor('#0b1b55')
           .text(String(n(ligne.quantiteLivree)), xCols.qteLiv + 5, tableY + 7, { width: cols.qteLiv - 10, align: 'center' });
         doc.font('Helvetica').fillColor(qteRestante === 0 ? '#16a34a' : '#6b7280')
@@ -1809,6 +1829,7 @@ export async function generateBonLivraisonPDF(bl: BonLivraisonDoc): Promise<Buff
         const remaining = tableBodyStart + minTableH - tableY;
         doc.rect(margin, tableY, tableW, remaining).lineWidth(0.8).strokeColor('#9ca3af').stroke();
         doc.moveTo(xCols.qteCmd, tableY).lineTo(xCols.qteCmd, tableY + remaining).stroke();
+        doc.moveTo(xCols.qteDeja, tableY).lineTo(xCols.qteDeja, tableY + remaining).stroke();
         doc.moveTo(xCols.qteLiv, tableY).lineTo(xCols.qteLiv, tableY + remaining).stroke();
         doc.moveTo(xCols.qteRest, tableY).lineTo(xCols.qteRest, tableY + remaining).stroke();
         doc.moveTo(xCols.unite, tableY).lineTo(xCols.unite, tableY + remaining).stroke();

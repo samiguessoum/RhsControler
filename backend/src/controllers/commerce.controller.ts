@@ -737,6 +737,7 @@ export const commerceController = {
               createdBy: { select: { nom: true, prenom: true } },
               lignes: {
                 select: {
+                  commandeLigneId: true,
                   libelle: true,
                   quantiteCommandee: true,
                   quantiteLivree: true,
@@ -2453,6 +2454,30 @@ export const commerceController = {
       });
       if (!bl) return next(new AppError(404, 'Bon de livraison non trouvé'));
 
+      // Quantités déjà livrées par les BL précédents de la même commande (hors BL annulés),
+      // pour que « Restant » tienne compte de toutes les livraisons partielles.
+      const ligneIds = bl.lignes.map((l) => l.commandeLigneId).filter((x): x is string => !!x);
+      const precedents = ligneIds.length
+        ? await prisma.bonLivraisonLigne.findMany({
+            where: {
+              commandeLigneId: { in: ligneIds },
+              bonLivraisonId: { not: bl.id },
+              bonLivraison: {
+                statut: { not: 'ANNULE' },
+                OR: [
+                  { dateBonLivraison: { lt: bl.dateBonLivraison } },
+                  { dateBonLivraison: bl.dateBonLivraison, createdAt: { lt: bl.createdAt } },
+                ],
+              },
+            },
+            select: { commandeLigneId: true, quantiteLivree: true },
+          })
+        : [];
+      const dejaLivreeMap = new Map<string, number>();
+      for (const p of precedents) {
+        if (p.commandeLigneId) dejaLivreeMap.set(p.commandeLigneId, (dejaLivreeMap.get(p.commandeLigneId) ?? 0) + (p.quantiteLivree ?? 0));
+      }
+
       const { generateBonLivraisonPDF } = await import('../services/pdf.service.js');
       const pdfBuffer = await generateBonLivraisonPDF({
         ref: bl.ref,
@@ -2480,6 +2505,7 @@ export const commerceController = {
           description: l.description,
           quantiteCommandee: l.quantiteCommandee ?? undefined,
           quantiteLivree: l.quantiteLivree,
+          quantiteDejaLivree: l.commandeLigneId ? (dejaLivreeMap.get(l.commandeLigneId) ?? 0) : 0,
           unite: l.unite,
           prixUnitaireHT: l.prixUnitaireHT,
           tauxTVA: l.tauxTVA,

@@ -98,9 +98,37 @@ import {
 
 // ============ TOTALS DISPLAY COMPONENT ============
 
-function TotalsDisplay({ totals, className }: { totals: { totalHT: number; totalTVA: number; totalTTC: number }; className?: string }) {
+/** Même calcul que le serveur : la remise s'applique sur le HT, la TVA suit au prorata. */
+function appliquerRemise(
+  totals: { totalHT: number; totalTVA: number; totalTTC: number },
+  pct?: number | null,
+  montant?: number | null,
+) {
+  const brut = totals.totalHT;
+  let remise = 0;
+  if (montant && montant > 0) remise = Math.min(montant, brut);
+  else if (pct && pct > 0) remise = brut * (pct / 100);
+  const totalHT = Math.max(brut - remise, 0);
+  const ratio = brut > 0 ? totalHT / brut : 0;
+  const totalTVA = totals.totalTVA * ratio;
+  return { totalHTBrut: brut, remise, totalHT, totalTVA, totalTTC: totalHT + totalTVA };
+}
+
+function TotalsDisplay({ totals, className }: { totals: { totalHT: number; totalTVA: number; totalTTC: number; totalHTBrut?: number; remise?: number }; className?: string }) {
   return (
     <div className={cn('bg-gray-50 rounded-lg p-4 space-y-2', className)}>
+      {!!totals.remise && totals.remise > 0 && (
+        <>
+          <div className="flex justify-between text-sm">
+            <span className="text-muted-foreground">Total HT avant remise</span>
+            <span className="font-medium">{formatMontant(totals.totalHTBrut ?? 0)}</span>
+          </div>
+          <div className="flex justify-between text-sm text-orange-600">
+            <span>Remise</span>
+            <span className="font-medium">− {formatMontant(totals.remise)}</span>
+          </div>
+        </>
+      )}
       <div className="flex justify-between text-sm">
         <span className="text-muted-foreground">Total Hors Taxes</span>
         <span className="font-medium">{formatMontant(totals.totalHT)}</span>
@@ -1647,7 +1675,11 @@ function CommandeDetailDialog({
                             {(bl.lignes || []).length > 0 && (
                               <div className="mt-1 space-y-0.5">
                                 {(bl.lignes || []).map((l: BLLigne, li: number) => {
-                                  const reste = Math.max(0, (l.quantiteCommandee || 0) - l.quantiteLivree);
+                                  // Restant cumulé : ce BL + tous les BL précédents pour la même ligne de commande
+                                  const cle = (x: any) => x.commandeLigneId || x.libelle;
+                                  const livreeCumul = blsSorted.slice(0, blIdx + 1).reduce((s: number, b: BLItem) =>
+                                    s + (b.lignes || []).filter((x: any) => cle(x) === cle(l)).reduce((ss: number, x: BLLigne) => ss + x.quantiteLivree, 0), 0);
+                                  const reste = Math.max(0, (l.quantiteCommandee || 0) - livreeCumul);
                                   return (
                                     <div key={li} className="flex items-center justify-between text-xs text-gray-600 py-0.5 border-t border-gray-50">
                                       <span className="text-gray-700 font-medium truncate max-w-[200px]">{l.libelle || `Ligne ${li + 1}`}</span>
@@ -3117,6 +3149,8 @@ export function CommercePage() {
 
   // Dialog states
   const [showDevisDialog, setShowDevisDialog] = useState(false);
+  // Unité choisie pour la remise du devis tant qu'aucune valeur n'est saisie (% par défaut)
+  const [remiseDevisEnMontant, setRemiseDevisEnMontant] = useState(false);
   const [showCommandeDialog, setShowCommandeDialog] = useState(false);
   const [showFactureDialog, setShowFactureDialog] = useState(false);
 
@@ -3202,7 +3236,10 @@ export function CommercePage() {
     }
   }, [location.state, navigate, location.pathname]);
 
-  const totalsDevis = useMemo(() => computeTotals(devisForm.lignes), [devisForm.lignes]);
+  const totalsDevis = useMemo(
+    () => appliquerRemise(computeTotals(devisForm.lignes), devisForm.remiseGlobalPct, devisForm.remiseGlobalMontant),
+    [devisForm.lignes, devisForm.remiseGlobalPct, devisForm.remiseGlobalMontant],
+  );
   const totalsCommande = useMemo(() => computeTotals(commandeForm.lignes), [commandeForm.lignes]);
   const factureSign = factureForm.type === 'AVOIR' ? -1 : 1;
   const totalsFacture = useMemo(() => computeTotals(factureForm.lignes, factureSign), [factureForm.lignes, factureSign]);
@@ -5385,6 +5422,60 @@ export function CommercePage() {
                 return selectedSite?.noteServiceDefaut || null;
               })()}
             />
+
+            {/* Remise et remarques */}
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,260px)_minmax(0,1fr)] gap-4">
+              <div className="space-y-2">
+                <Label>Remise sur le devis</Label>
+                <div className="flex gap-2">
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0"
+                    value={(devisForm.remiseGlobalMontant ?? 0) > 0 ? devisForm.remiseGlobalMontant : (devisForm.remiseGlobalPct || '')}
+                    onChange={(e) => {
+                      const v = Math.max(0, parseFloat(e.target.value) || 0);
+                      const enMontant = (devisForm.remiseGlobalMontant ?? 0) > 0 || remiseDevisEnMontant;
+                      setDevisForm({
+                        ...devisForm,
+                        remiseGlobalPct: enMontant ? 0 : Math.min(v, 100),
+                        remiseGlobalMontant: enMontant ? v : 0,
+                      });
+                    }}
+                  />
+                  <Select
+                    value={(devisForm.remiseGlobalMontant ?? 0) > 0 || remiseDevisEnMontant ? 'DA' : '%'}
+                    onValueChange={(u) => {
+                      const valeur = (devisForm.remiseGlobalMontant ?? 0) > 0 ? devisForm.remiseGlobalMontant! : (devisForm.remiseGlobalPct ?? 0);
+                      setRemiseDevisEnMontant(u === 'DA');
+                      setDevisForm({
+                        ...devisForm,
+                        remiseGlobalPct: u === '%' ? Math.min(valeur, 100) : 0,
+                        remiseGlobalMontant: u === 'DA' ? valeur : 0,
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="w-24"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="%">%</SelectItem>
+                      <SelectItem value="DA">DA (HT)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-xs text-muted-foreground">Appliquée sur le total HT. Reprise sur la commande et la facture.</p>
+              </div>
+              <div className="space-y-2">
+                <Label>Notes / remarques</Label>
+                <textarea
+                  className="w-full min-h-[76px] rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring resize-y"
+                  placeholder="Ex : nombre de passages, garantie, délai d'intervention…"
+                  value={devisForm.notes ?? ''}
+                  onChange={(e) => setDevisForm({ ...devisForm, notes: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">Imprimées sur le devis, sous les totaux.</p>
+              </div>
+            </div>
 
             <TotalsDisplay totals={totalsDevis} />
           </div>
