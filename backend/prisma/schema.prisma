@@ -239,6 +239,7 @@ model User {
   fieldInterventionEvents    FieldInterventionEvent[]
   encaissementsAnterieurs    EncaissementAnterieur[]
   siteDocumentsUploades      SiteDocument[]      @relation("SiteDocumentUploadedBy")
+  employeDocumentsUploades   EmployeDocument[]   @relation("EmployeDocumentUploadedBy")
   importLogsCrees            ImportLog[]         @relation("ImportLogCreatedBy")
   emailsEnvoyes              EmailLog[]          @relation("EmailLogSentBy")
   emailMessagesSent          EmailMessage[]      @relation("EmailMessageSentBy")
@@ -263,6 +264,29 @@ model Employe {
   soldesConges           SoldeConge[]
   recuperationsAccordees RecuperationAccordee[]
   mouvementsConge        MouvementConge[]
+  documents              EmployeDocument[]
+}
+
+// Dossier du personnel : documents RH d'un employé (contrat, attestations, discipline, départ…)
+model EmployeDocument {
+  id             String    @id @default(uuid())
+  employeId      String
+  employe        Employe   @relation(fields: [employeId], references: [id], onDelete: Cascade)
+  type           String // code du catalogue (CONTRAT_TRAVAIL, FICHE_POSTE, AVERTISSEMENT…)
+  titre          String
+  filename       String // nom d'origine du fichier
+  path           String // chemin relatif sous uploads/employes (jamais servi en statique)
+  size           Int?
+  mimeType       String?
+  dateDocument   DateTime? // date figurant sur le document
+  dateExpiration DateTime? // fin de validité (formation, contrat à durée déterminée…)
+  commentaire    String?
+  uploadedById   String
+  uploadedBy     User      @relation("EmployeDocumentUploadedBy", fields: [uploadedById], references: [id])
+  createdAt      DateTime  @default(now())
+
+  @@index([employeId])
+  @@index([type])
 }
 
 model Poste {

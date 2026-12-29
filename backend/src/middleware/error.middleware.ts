@@ -23,6 +23,16 @@ export function errorMiddleware(
     return;
   }
 
+  // Fichier envoyé trop lourd ou mal formé (multer)
+  if ((err as any)?.name === 'MulterError') {
+    const code = (err as any).code;
+    res.status(400).json({
+      error: code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd pour être envoyé' : "Envoi du fichier impossible",
+      timestamp,
+    });
+    return;
+  }
+
   // Erreur inattendue
   logger.error({ err, path: req.path, method: req.method }, 'Unhandled error');
   res.status(500).json({

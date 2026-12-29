@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 
 import { rhApi, employesApi, interventionsApi } from '@/services/api';
+import { DossiersPersonnel } from '@/components/rh/DossiersPersonnel';
+import { FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -88,7 +90,7 @@ export default function RHPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-gray-900 tracking-tight">Ressources Humaines</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Gestion des congés, récupérations et soldes employés</p>
+          <p className="text-sm text-gray-500 mt-0.5">Congés, récupérations, soldes et dossiers du personnel</p>
         </div>
         <Select value={String(annee)} onValueChange={(v) => setAnnee(Number(v))}>
           <SelectTrigger className="w-28 bg-white shadow-sm shrink-0">
@@ -103,7 +105,7 @@ export default function RHPage() {
       </div>
 
       <Tabs defaultValue="dashboard">
-        <TabsList className="grid w-full grid-cols-5 bg-white border border-gray-200 rounded-xl p-1 shadow-sm h-auto">
+        <TabsList className="grid w-full grid-cols-6 bg-white border border-gray-200 rounded-xl p-1 shadow-sm h-auto">
           <TabsTrigger value="dashboard" className="flex items-center gap-2 rounded-lg data-[state=active]:bg-green-600 data-[state=active]:text-white">
             <Users className="h-4 w-4" />
             <span className="hidden sm:inline">Vue d'ensemble</span>
@@ -123,6 +125,10 @@ export default function RHPage() {
           <TabsTrigger value="recuperation" className="flex items-center gap-2 rounded-lg data-[state=active]:bg-green-600 data-[state=active]:text-white">
             <Award className="h-4 w-4" />
             <span className="hidden sm:inline">Récupération</span>
+          </TabsTrigger>
+          <TabsTrigger value="dossiers" className="flex items-center gap-2 rounded-lg data-[state=active]:bg-green-600 data-[state=active]:text-white">
+            <FolderOpen className="h-4 w-4" />
+            <span className="hidden sm:inline">Dossiers</span>
           </TabsTrigger>
         </TabsList>
 
@@ -144,6 +150,10 @@ export default function RHPage() {
 
         <TabsContent value="recuperation" className="mt-4">
           <RecuperationTab canManage={canManageRH} annee={annee} />
+        </TabsContent>
+
+        <TabsContent value="dossiers" className="mt-4">
+          <DossiersPersonnel canManage={canManageRH} />
         </TabsContent>
       </Tabs>
     </div>

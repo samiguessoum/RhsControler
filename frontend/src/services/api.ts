@@ -721,6 +721,70 @@ export const importExportApi = {
 };
 
 // ============ RH ============
+// ============ DOSSIER DU PERSONNEL ============
+export interface DocumentEmploye {
+  id: string;
+  employeId: string;
+  type: string;
+  titre: string;
+  filename: string;
+  size?: number | null;
+  mimeType?: string | null;
+  dateDocument?: string | null;
+  dateExpiration?: string | null;
+  commentaire?: string | null;
+  createdAt: string;
+  uploadedBy?: { nom: string; prenom: string } | null;
+}
+
+export interface ResumeDossierEmploye {
+  id: string;
+  prenom: string;
+  nom: string;
+  dateEntree?: string | null;
+  postes: string[];
+  actif: boolean;
+  nbDocuments: number;
+  manquants: string[];
+  expires: number;
+}
+
+export const dossiersApi = {
+  resume: async (): Promise<ResumeDossierEmploye[]> => {
+    const { data } = await api.get('/rh/dossiers');
+    return data.employes;
+  },
+  list: async (employeId: string): Promise<DocumentEmploye[]> => {
+    const { data } = await api.get(`/employes/${employeId}/documents`);
+    return data.documents;
+  },
+  upload: async (
+    employeId: string,
+    payload: { fichier: File; type: string; titre?: string; dateDocument?: string; dateExpiration?: string; commentaire?: string },
+  ): Promise<DocumentEmploye> => {
+    const form = new FormData();
+    form.append('type', payload.type);
+    if (payload.titre) form.append('titre', payload.titre);
+    if (payload.dateDocument) form.append('dateDocument', payload.dateDocument);
+    if (payload.dateExpiration) form.append('dateExpiration', payload.dateExpiration);
+    if (payload.commentaire) form.append('commentaire', payload.commentaire);
+    form.append('fichier', payload.fichier); // en dernier : multer lit les champs texte avant le fichier
+    const { data } = await api.post(`/employes/${employeId}/documents`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+    return data.document;
+  },
+  update: async (id: string, payload: Partial<{ type: string; titre: string; dateDocument: string | null; dateExpiration: string | null; commentaire: string | null }>) => {
+    const { data } = await api.put(`/employe-documents/${id}`, payload);
+    return data.document as DocumentEmploye;
+  },
+  remove: async (id: string) => {
+    await api.delete(`/employe-documents/${id}`);
+  },
+  download: async (id: string): Promise<Blob> => {
+    const { data } = await api.get(`/employe-documents/${id}/download`, { responseType: 'blob' });
+    return data;
+  },
+};
+
 export const rhApi = {
   // Dashboard
   getDashboard: async (): Promise<RHDashboard> => {

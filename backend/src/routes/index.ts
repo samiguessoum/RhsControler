@@ -93,6 +93,7 @@ import userController from '../controllers/user.controller.js';
 import clientController from '../controllers/client.controller.js';
 import prestationController from '../controllers/prestation.controller.js';
 import employeController from '../controllers/employe.controller.js';
+import employeDocumentController, { DOSSIER_EMPLOYES } from '../controllers/employe-document.controller.js';
 import posteController from '../controllers/poste.controller.js';
 import contratController from '../controllers/contrat.controller.js';
 import interventionController from '../controllers/intervention.controller.js';
@@ -117,6 +118,7 @@ import { fieldInterventionController } from '../controllers/field-intervention.c
 import { encaissementAnterieurController } from '../controllers/encaissement-anterieur.controller.js';
 import { reclamationController } from '../controllers/reclamation.controller.js';
 import multer from 'multer';
+import { AppError } from '../lib/errors.js';
 import path from 'path';
 import fs from 'fs';
 
@@ -177,6 +179,32 @@ const logoUpload = multer({
   },
 });
 
+// Configuration multer pour les documents du dossier du personnel (stockés hors du statique)
+const TYPES_DOC_EMPLOYE = [
+  'application/pdf', 'image/jpeg', 'image/png', 'image/webp',
+  'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+];
+const employeDocumentUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      const id = String((req as any).params?.id ?? 'inconnu').replace(/[^a-zA-Z0-9-]/g, '');
+      const dir = path.join(DOSSIER_EMPLOYES, id);
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase().replace(/[^a-z0-9.]/g, '').slice(0, 8);
+      cb(null, `doc-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
+    },
+  }),
+  limits: { fileSize: 20 * 1024 * 1024 }, // 20 Mo
+  fileFilter: (_req, file, cb) => {
+    if (TYPES_DOC_EMPLOYE.includes(file.mimetype)) cb(null, true);
+    else cb(new AppError(400, 'Type de fichier non autorisé. Utilisez PDF, image (JPG, PNG), Word ou Excel.'));
+  },
+});
+
 // ============ AUTH (public) ============
 router.post('/auth/login', validate(loginSchema), authController.login);
 
@@ -215,6 +243,14 @@ router.get('/employes/:id/usages', authMiddleware, canDo('manageEmployes'), empl
 router.post('/employes', authMiddleware, canDo('manageEmployes'), validate(createEmployeSchema), employeController.create);
 router.put('/employes/:id', authMiddleware, canDo('manageEmployes'), validate(updateEmployeSchema), employeController.update);
 router.delete('/employes/:id', authMiddleware, canDo('manageEmployes'), employeController.delete);
+
+// Dossier du personnel (documents RH) — réservé aux rôles RH
+router.get('/rh/dossiers', authMiddleware, canDo('viewRH'), employeDocumentController.resume);
+router.get('/employes/:id/documents', authMiddleware, canDo('viewRH'), employeDocumentController.list);
+router.post('/employes/:id/documents', authMiddleware, canDo('manageRH'), employeDocumentUpload.single('fichier'), employeDocumentController.create);
+router.put('/employe-documents/:id', authMiddleware, canDo('manageRH'), employeDocumentController.update);
+router.get('/employe-documents/:id/download', authMiddleware, canDo('viewRH'), employeDocumentController.download);
+router.delete('/employe-documents/:id', authMiddleware, canDo('manageRH'), employeDocumentController.remove);
 
 // Postes
 router.get('/postes', authMiddleware, canDo('viewPostes'), posteController.list);
