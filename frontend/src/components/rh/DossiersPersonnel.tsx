@@ -95,7 +95,13 @@ export function DossiersPersonnel({ canManage }: { canManage: boolean }) {
             <button
               key={e.id}
               type="button"
-              onClick={() => setSelectionId(e.id)}
+              onClick={() => {
+                setSelectionId(e.id);
+                // Écran étroit : le dossier s'affiche sous la liste, on l'amène à l'écran
+                if (window.innerWidth < 1024) {
+                  setTimeout(() => document.getElementById('dossier-employe')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+                }
+              }}
               className={cn('w-full text-left px-3 py-2.5 hover:bg-gray-50 flex items-center gap-3', selectionId === e.id && 'bg-green-50 hover:bg-green-50')}
             >
               <div className={cn('h-9 w-9 shrink-0 rounded-full flex items-center justify-center text-xs font-bold',
@@ -201,7 +207,7 @@ function DossierEmploye({ employe, canManage }: { employe: ResumeDossierEmploye;
   };
 
   return (
-    <div className="space-y-4 min-w-0">
+    <div id="dossier-employe" className="space-y-4 min-w-0 scroll-mt-16">
       {/* En-tête */}
       <div className="rounded-xl border bg-white p-4 shadow-sm flex flex-wrap items-center gap-4">
         <div className="h-12 w-12 rounded-full bg-green-100 text-green-700 flex items-center justify-center">
@@ -279,7 +285,7 @@ function DossierEmploye({ employe, canManage }: { employe: ResumeDossierEmploye;
               <div key={cat.code} className="rounded-xl border bg-gray-50/60 p-3">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-sm font-semibold text-gray-800">{cat.label}</h3>
-                  <span className="text-xs text-gray-500">{nb} document{nb > 1 ? 's' : ''}</span>
+                  <span className="text-xs text-gray-500">{nb ? `${nb} document${nb > 1 ? 's' : ''}` : 'Vide'}</span>
                 </div>
                 <div className="space-y-2">
                   {types.map((t) => {
@@ -393,8 +399,10 @@ function AjoutDocumentDialog({
         await dossiersApi.upload(employe.id, {
           fichier: f,
           type,
-          // Plusieurs fichiers : on numérote le titre pour les distinguer
-          titre: (titre.trim() || labelType(type)) + (fichiers.length > 1 ? ` (${i + 1})` : ''),
+          // Plusieurs fichiers sans titre saisi : chacun prend le nom de son fichier
+          titre: titre.trim()
+            ? titre.trim() + (fichiers.length > 1 ? ` (${i + 1})` : '')
+            : fichiers.length > 1 ? f.name.replace(/\.[^.]+$/, '') : labelType(type),
           dateDocument: dateDocument || undefined,
           dateExpiration: dateExpiration || undefined,
           commentaire: commentaire || undefined,
