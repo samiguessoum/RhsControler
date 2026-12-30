@@ -114,7 +114,8 @@ function appliquerRemise(
   return { totalHTBrut: brut, remise, totalHT, totalTVA, totalTTC: totalHT + totalTVA };
 }
 
-function TotalsDisplay({ totals, className }: { totals: { totalHT: number; totalTVA: number; totalTTC: number; totalHTBrut?: number; remise?: number }; className?: string }) {
+function TotalsDisplay({ totals, className, avecTimbre = false }: { totals: { totalHT: number; totalTVA: number; totalTTC: number; totalHTBrut?: number; remise?: number }; className?: string; avecTimbre?: boolean }) {
+  const timbre = avecTimbre && totals.totalTTC > 0 ? calculerDroitTimbre(totals.totalTTC) : 0;
   return (
     <div className={cn('bg-gray-50 rounded-lg p-4 space-y-2', className)}>
       {!!totals.remise && totals.remise > 0 && (
@@ -137,10 +138,27 @@ function TotalsDisplay({ totals, className }: { totals: { totalHT: number; total
         <span className="text-muted-foreground">TVA</span>
         <span className="font-medium">{formatMontant(totals.totalTVA)}</span>
       </div>
-      <div className="flex justify-between text-lg pt-2 border-t border-gray-200">
-        <span className="font-semibold text-primary">Total TTC</span>
-        <span className="font-bold text-primary text-xl">{formatMontant(totals.totalTTC)}</span>
-      </div>
+      {avecTimbre ? (
+        <>
+          <div className="flex justify-between text-sm pt-2 border-t border-gray-200">
+            <span className="font-semibold">Total TTC</span>
+            <span className="font-semibold">{formatMontant(totals.totalTTC)}</span>
+          </div>
+          <div className="flex justify-between text-sm">
+            <span className="text-muted-foreground">Droit de timbre</span>
+            <span className="font-medium">{formatMontant(timbre)}</span>
+          </div>
+          <div className="flex justify-between text-lg pt-2 border-t border-gray-200">
+            <span className="font-semibold text-primary">Net à payer</span>
+            <span className="font-bold text-primary text-xl">{formatMontant(totals.totalTTC + timbre)}</span>
+          </div>
+        </>
+      ) : (
+        <div className="flex justify-between text-lg pt-2 border-t border-gray-200">
+          <span className="font-semibold text-primary">Total TTC</span>
+          <span className="font-bold text-primary text-xl">{formatMontant(totals.totalTTC)}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -704,6 +722,7 @@ function DocumentDetailSheet({
               totalTVA: document.totalTVA || 0,
               totalTTC: document.totalTTC || 0,
             }}
+            avecTimbre={(type === 'devis' || type === 'facture') && (document as any).type !== 'AVOIR' && (document.totalTTC || 0) > 0}
           />
 
           {/* Infos paiement (factures) */}
@@ -5477,7 +5496,7 @@ export function CommercePage() {
               </div>
             </div>
 
-            <TotalsDisplay totals={totalsDevis} />
+            <TotalsDisplay totals={totalsDevis} avecTimbre />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowDevisDialog(false)}>
@@ -5952,7 +5971,7 @@ export function CommercePage() {
               })()}
             />
 
-            <TotalsDisplay totals={totalsFacture} />
+            <TotalsDisplay totals={totalsFacture} avecTimbre={factureSign > 0} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowFactureDialog(false)}>

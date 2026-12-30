@@ -74,6 +74,12 @@ async function trouverChevauchement(employeId: string, dateDebut: Date, dateFin:
   });
 }
 
+/** Nombre de jours calendaires entre deux dates incluses (week-ends et jours fériés compris). */
+export function joursCalendaires(debut: Date, fin: Date): number {
+  const j = (d: Date) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return Math.round((j(fin) - j(debut)) / 86400000) + 1;
+}
+
 export const rhController = {
   // ============ CONGES ============
 
@@ -136,7 +142,7 @@ export const rhController = {
    */
   async createConge(req: AuthRequest, res: Response, next: NextFunction) {
     try {
-      const { employeId, type, dateDebut, dateFin, nbJours, motif } = req.body;
+      const { employeId, type, dateDebut, dateFin, motif } = req.body;
 
       // Vérifier que l'employé existe
       const employe = await prisma.employe.findUnique({ where: { id: employeId } });
@@ -149,6 +155,8 @@ export const rhController = {
       if (fin < debut) {
         return res.status(400).json({ error: 'La date de fin doit être après la date de début' });
       }
+      // Jours calendaires, week-ends compris (règle de l'entreprise) — recalculés ici, pas repris du navigateur
+      const nbJours = joursCalendaires(debut, fin);
 
       const chevauchement = await trouverChevauchement(employeId, debut, fin);
       if (chevauchement) {

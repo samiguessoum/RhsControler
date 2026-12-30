@@ -694,20 +694,14 @@ function CreateCongeDialog({
     }
   }, [open]);
 
-  // Calcul automatique du nombre de jours ouvrés entre les deux dates
+  // Nombre de jours calendaires entre les deux dates, week-ends et jours fériés compris
+  // (règle de l'entreprise : du 30/12 au 02/01 = 4 jours)
   const nbJoursCalc = useMemo(() => {
     if (!formData.dateDebut || !formData.dateFin) return 0;
-    const start = new Date(formData.dateDebut);
-    const end = new Date(formData.dateFin);
-    if (end < start) return 0;
-    let count = 0;
-    const cur = new Date(start);
-    while (cur <= end) {
-      const day = cur.getDay();
-      if (day !== 5 && day !== 6) count++; // exclure vendredi et samedi (semaine algérienne)
-      cur.setDate(cur.getDate() + 1);
-    }
-    return count;
+    const start = new Date(`${formData.dateDebut}T00:00:00Z`).getTime();
+    const end = new Date(`${formData.dateFin}T00:00:00Z`).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return 0;
+    return Math.round((end - start) / 86400000) + 1;
   }, [formData.dateDebut, formData.dateFin]);
 
   useEffect(() => {
@@ -803,12 +797,12 @@ function CreateCongeDialog({
               nbJoursCalc > 0 ? 'border-primary/30 bg-primary/5' : 'border-destructive/30 bg-destructive/5'
             }`}>
               <div className="flex-1">
-                <p className="text-xs text-muted-foreground">Duree calculee (jours ouvrables)</p>
+                <p className="text-xs text-muted-foreground">Durée calculée (jours calendaires)</p>
                 <p className={`text-lg font-bold ${nbJoursCalc > 0 ? 'text-primary' : 'text-destructive'}`}>
                   {nbJoursCalc > 0 ? `${nbJoursCalc} jour${nbJoursCalc > 1 ? 's' : ''}` : 'Dates invalides'}
                 </p>
               </div>
-              <p className="text-xs text-muted-foreground">Vendredi et samedi exclus</p>
+              <p className="text-xs text-muted-foreground">Week-ends compris</p>
             </div>
           )}
 

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import logger from '../lib/logger.js';
 import { prisma } from '../config/database.js';
+import { calculerDroitTimbre } from '../utils/droit-timbre.js';
 
 // Types pour les documents
 interface DocumentLigne {
@@ -778,17 +779,52 @@ function drawInvoiceLinesTable(doc: PDFKit.PDFDocument, facture: FactureDocument
   return y;
 }
 
+/** Droit de timbre affiché sur devis et facture (demande du service finance) : calculé sur le TTC. */
+function timbreDocument(document: DocumentBase): number {
+  const ttc = n(document.totalTTC);
+  return ttc > 0 ? calculerDroitTimbre(ttc) : 0;
+}
+
+/** Montant arrêté en lettres : net à payer (TTC + timbre) quand le timbre est affiché, sinon TTC. */
+function montantArrete(document: DocumentBase, avecTimbre: boolean): number {
+  return n(document.totalTTC) + (avecTimbre ? timbreDocument(document) : 0);
+}
+
+/** Lignes du bloc des totaux : remise éventuelle, HT, TVA, TTC, puis timbre et net à payer. */
+function lignesTotaux(document: DocumentBase, avecTimbre: boolean) {
+  const tvaRate = n(document.totalHT) !== 0 ? Math.round((n(document.totalTVA) / n(document.totalHT)) * 100) : 19;
+  // Remise globale : on affiche le HT avant remise et le montant déduit
+  const htBrut = (document.lignes ?? []).reduce((t, l) => t + n(l.totalHT), 0);
+  const remise = Math.abs(htBrut) - Math.abs(n(document.totalHT));
+  const aRemise = (n(document.remiseGlobalPct) > 0 || n(document.remiseGlobalMontant) > 0) && Math.abs(remise) >= 0.005;
+  const labelRemise = n(document.remiseGlobalPct) > 0 && !(n(document.remiseGlobalMontant) > 0)
+    ? `Remise ${n(document.remiseGlobalPct).toLocaleString('fr-FR')}%`
+    : 'Remise';
+  const timbre = avecTimbre ? timbreDocument(document) : 0;
+
+  return [
+    ...(aRemise ? [
+      { label: 'Total HT avant remise', value: formatMontant(Math.abs(htBrut)), bold: false },
+      { label: labelRemise, value: `- ${formatMontant(remise)}`, bold: false },
+    ] : []),
+    { label: aRemise ? 'Total HT après remise' : 'Total HT', value: formatMontant(n(document.totalHT)), bold: false },
+    { label: `Total TVA ${tvaRate}%`, value: formatMontant(n(document.totalTVA)), bold: false },
+    { label: 'Total TTC', value: formatMontant(n(document.totalTTC)), bold: !avecTimbre },
+    ...(avecTimbre ? [
+      { label: 'Droit de timbre', value: formatMontant(timbre), bold: false },
+      { label: 'Net à payer', value: formatMontant(n(document.totalTTC) + timbre), bold: true },
+    ] : []),
+  ];
+}
+
 function drawInvoiceTotals(doc: PDFKit.PDFDocument, facture: FactureDocument, y: number): number {
   const margin = 28;
   const rightW = 220;
   const x = doc.page.width - margin - rightW;
   let curY = y + 4;
 
-  const rows = [
-    { label: 'Total HT', value: formatMontant(n(facture.totalHT)), bold: false },
-    { label: `Total TVA ${n(facture.totalHT) !== 0 ? Math.round((n(facture.totalTVA) / n(facture.totalHT)) * 100) : 0}%`, value: formatMontant(n(facture.totalTVA)), bold: false },
-    { label: 'Total TTC', value: formatMontant(n(facture.totalTTC)), bold: true },
-  ];
+  // Pas de timbre sur un avoir
+  const rows = lignesTotaux(facture, facture.type !== 'AVOIR');
 
   for (const row of rows) {
     doc.rect(x, curY, rightW, 16).fillColor(row.bold ? '#dbeafe' : '#e5e7eb').fill();
@@ -1152,32 +1188,12 @@ function drawDevisLinesTable(doc: PDFKit.PDFDocument, lignes: DocumentLigne[], s
   return y;
 }
 
-function drawDevisTotals(doc: PDFKit.PDFDocument, document: DocumentBase, y: number): number {
+function drawDevisTotals(doc: PDFKit.PDFDocument, document: DocumentBase, y: number, avecTimbre = false): number {
   const margin = 28;
   const rightW = 220;
   const x = doc.page.width - margin - rightW;
   let curY = y + 4;
-
-  // Calcul du taux TVA moyen pour affichage
-  const tvaRate = n(document.totalHT) !== 0 ? Math.round((n(document.totalTVA) / n(document.totalHT)) * 100) : 19;
-
-  // Remise globale : on affiche le HT avant remise et le montant déduit
-  const htBrut = (document.lignes ?? []).reduce((t, l) => t + n(l.totalHT), 0);
-  const remise = Math.abs(htBrut) - Math.abs(n(document.totalHT));
-  const aRemise = (n(document.remiseGlobalPct) > 0 || n(document.remiseGlobalMontant) > 0) && Math.abs(remise) >= 0.005;
-  const labelRemise = n(document.remiseGlobalPct) > 0 && !(n(document.remiseGlobalMontant) > 0)
-    ? `Remise ${n(document.remiseGlobalPct).toLocaleString('fr-FR')}%`
-    : 'Remise';
-
-  const rows = [
-    ...(aRemise ? [
-      { label: 'Total HT avant remise', value: formatMontant(Math.abs(htBrut)), bold: false },
-      { label: labelRemise, value: `- ${formatMontant(remise)}`, bold: false },
-    ] : []),
-    { label: aRemise ? 'Total HT après remise' : 'Total HT', value: formatMontant(n(document.totalHT)), bold: false },
-    { label: `Total TVA ${tvaRate}%`, value: formatMontant(n(document.totalTVA)), bold: false },
-    { label: 'Total TTC', value: formatMontant(n(document.totalTTC)), bold: true },
-  ];
+  const rows = lignesTotaux(document, avecTimbre);
 
   for (const row of rows) {
     doc.rect(x, curY, rightW, 16).fillColor(row.bold ? '#dbeafe' : '#e5e7eb').fill();
@@ -1203,8 +1219,10 @@ function renderStandardDocumentPDF(opts: {
   extraHeaderLine?: string;
   document: DocumentBase & { site?: DevisDocument['site']; typeDocument?: string | null; refBonCommandeClient?: string | null };
   amountLeadText: string;
+  /** Affiche le droit de timbre et le net à payer (devis) */
+  avecTimbre?: boolean;
 }): Promise<Buffer> {
-  const { title, ref, date, extraHeaderLine, document, amountLeadText } = opts;
+  const { title, ref, date, extraHeaderLine, document, amountLeadText, avecTimbre = false } = opts;
 
   return new Promise((resolve, reject) => {
     try {
@@ -1246,17 +1264,17 @@ function renderStandardDocumentPDF(opts: {
       const tableEndY = drawDevisLinesTable(doc, document.lignes, tableStartY);
 
       // Totaux
-      const totalsEndY = drawDevisTotals(doc, document, tableEndY);
+      const totalsEndY = drawDevisTotals(doc, document, tableEndY, avecTimbre);
 
       // Montant en lettres
-      const amountWords = amountToWordsDZD(n(document.totalTTC));
+      const amountWords = amountToWordsDZD(montantArrete(document, avecTimbre));
       doc.font('Helvetica')
         .fontSize(9)
         .fillColor('#111827')
         .text(amountLeadText, 28, totalsEndY + 12, { width: 480 });
       doc.font('Helvetica-Bold')
         .fontSize(9)
-        .text(`${amountWords.charAt(0).toUpperCase() + amountWords.slice(1)} en toutes taxes comprises.`, 28, totalsEndY + 26, { width: 520 });
+        .text(`${amountWords.charAt(0).toUpperCase() + amountWords.slice(1)} en toutes taxes comprises${avecTimbre ? ', droit de timbre inclus' : ''}.`, 28, totalsEndY + 26, { width: 520 });
 
       // Notes et conditions
       let notesY = totalsEndY + 50;
@@ -1296,6 +1314,7 @@ export async function generateDevisPDF(devis: DevisDocument): Promise<Buffer> {
     extraHeaderLine: devis.dateValidite ? `Date de fin de validité : ${formatDate(devis.dateValidite)}` : undefined,
     document: devis,
     amountLeadText: 'Arrêté le présent devis à la somme de :',
+    avecTimbre: true,
   });
 }
 
@@ -1372,14 +1391,15 @@ export async function generateFacturePDF(facture: FactureDocument): Promise<Buff
       const tableEndY = drawInvoiceLinesTable(doc, facture, factureTableStartY);
       const totalsEndY = drawInvoiceTotals(doc, facture, tableEndY);
 
-      const amountWords = amountToWordsDZD(n(facture.totalTTC));
+      const timbreFacture = facture.type !== 'AVOIR';
+      const amountWords = amountToWordsDZD(montantArrete(facture, timbreFacture));
       doc.font('Helvetica')
         .fontSize(9)
         .fillColor('#111827')
-        .text('Arretee la presente facture a la somme de :', 28, totalsEndY + 12, { width: 480 });
+        .text(facture.type === 'AVOIR' ? 'Arrêté le présent avoir à la somme de :' : 'Arrêtée la présente facture à la somme de :', 28, totalsEndY + 12, { width: 480 });
       doc.font('Helvetica-Bold')
         .fontSize(9)
-        .text(`${amountWords} en toutes taxes comprises.`, 28, totalsEndY + 26, { width: 520 });
+        .text(`${amountWords} en toutes taxes comprises${timbreFacture ? ', droit de timbre inclus' : ''}.`, 28, totalsEndY + 26, { width: 520 });
 
       // Sur un avoir, la facture d'origine est déjà affichée sous le numéro : on ne la répète pas en note
       const notes = facture.type === 'AVOIR' ? (facture.notes ?? '').replace(AVOIR_NOTE_RE, '').trim() : facture.notes;
