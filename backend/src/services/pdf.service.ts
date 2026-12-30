@@ -456,7 +456,8 @@ function numberToWordsFr(num: number): string {
 }
 
 function amountToWordsDZD(amount: number): string {
-  const value = Math.round(n(amount) * 100) / 100;
+  // Toujours sur la valeur absolue : un avoir (négatif) s'écrit comme son montant
+  const value = Math.round(Math.abs(n(amount)) * 100) / 100;
   const intPart = Math.floor(value);
   const cents = Math.round((value - intPart) * 100);
   const intText = numberToWordsFr(Math.abs(intPart));
@@ -804,8 +805,9 @@ function lignesTotaux(document: DocumentBase, avecTimbre: boolean) {
 
   return [
     ...(aRemise ? [
-      { label: 'Total HT avant remise', value: formatMontant(Math.abs(htBrut)), bold: false },
-      { label: labelRemise, value: `- ${formatMontant(remise)}`, bold: false },
+      { label: 'Total HT avant remise', value: formatMontant(htBrut), bold: false },
+      // Signé comme le document : -1 000 sur une facture, +130 sur un avoir
+      { label: labelRemise, value: formatMontant(n(document.totalHT) - htBrut), bold: false },
     ] : []),
     { label: aRemise ? 'Total HT après remise' : 'Total HT', value: formatMontant(n(document.totalHT)), bold: false },
     { label: `Total TVA ${tvaRate}%`, value: formatMontant(n(document.totalTVA)), bold: false },
