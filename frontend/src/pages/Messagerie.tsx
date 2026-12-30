@@ -35,6 +35,33 @@ const PROFILE_TYPE_COLORS: Record<EmailProfileType, string> = {
   COMMANDE_FOURNISSEUR: 'bg-yellow-100 text-yellow-700',
 };
 
+/**
+ * Affiche le HTML d'un e-mail reçu dans un cadre isolé : aucun script ne peut s'y exécuter
+ * (sandbox sans allow-scripts + politique de sécurité interne). Les e-mails viennent de
+ * l'extérieur : les afficher directement dans la page permettrait à un expéditeur malveillant
+ * de prendre la main sur la session de la personne qui les lit.
+ */
+function CorpsEmailIsole({ html }: { html: string }) {
+  const [hauteur, setHauteur] = useState(120);
+  const doc = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https: http: cid:; style-src 'unsafe-inline'; font-src data: https:">
+<base target="_blank"><style>body{margin:0;font:14px/1.5 system-ui,sans-serif;color:#1f2937;word-wrap:break-word}img{max-width:100%;height:auto}</style>
+</head><body>${html}</body></html>`;
+  return (
+    <iframe
+      title="Contenu de l'e-mail"
+      sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+      srcDoc={doc}
+      className="w-full border-0 bg-white rounded"
+      style={{ height: hauteur }}
+      onLoad={(e) => {
+        const corps = (e.currentTarget as HTMLIFrameElement).contentDocument?.body;
+        if (corps) setHauteur(Math.min(Math.max(corps.scrollHeight + 8, 60), 900));
+      }}
+    />
+  );
+}
+
 function formatDate(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
@@ -112,10 +139,7 @@ function MessageBubble({ msg, profileEmail }: { msg: EmailMessageItem; profileEm
         isOutbound ? 'bg-blue-600 text-white rounded-tr-sm' : 'bg-white border rounded-tl-sm text-gray-800'
       )}>
         {msg.bodyHtml ? (
-          <div
-            className="prose prose-sm max-w-none"
-            dangerouslySetInnerHTML={{ __html: msg.bodyHtml }}
-          />
+          <CorpsEmailIsole html={msg.bodyHtml} />
         ) : (
           <p className="whitespace-pre-wrap">{msg.bodyText || '(Message vide)'}</p>
         )}

@@ -45,3 +45,4 @@ yarn-error.log*
 
 # Sauvegardes de la base (données de prod, ne jamais versionner)
 backups/
+sauvegardes/

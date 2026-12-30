@@ -376,7 +376,10 @@ export const planningService = {
     }
 
     // Date de réalisation effective (par défaut: date prévue)
-    const dateRealiseeEffective = options.dateRealisee || intervention.datePrevue;
+    // (date prévue dans le futur : on retient aujourd'hui, une visite ne peut pas être réalisée en avance)
+    const maintenant = new Date();
+    const dateRealiseeEffective = options.dateRealisee
+      || (intervention.datePrevue > maintenant ? maintenant : intervention.datePrevue);
     const datePrevueInitiale = intervention.datePrevue;
 
     // Mise à jour atomique + consommation BC dans une transaction pour éviter les doubles consommations simultanées

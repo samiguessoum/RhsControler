@@ -153,11 +153,9 @@ function exportAnnuelG50Csv(g50Data: any) {
 }
 
 // ═══════════════════════════════════════════════════════
+// Garde d'accès séparée : les hooks du tableau de bord ne doivent pas dépendre d'un retour anticipé
 export function FinancePage() {
   const { canDo } = useAuthStore();
-  const navigate = useNavigate();
-  const location = useLocation();
-
   if (!canDo('viewDashboardFinance')) {
     return (
       <div className="flex flex-col items-center justify-center h-96 text-center text-muted-foreground gap-3">
@@ -167,6 +165,14 @@ export function FinancePage() {
       </div>
     );
   }
+  return <FinanceContenu />;
+}
+
+function FinanceContenu() {
+  const { canDo } = useAuthStore();
+  const navigate = useNavigate();
+  const location = useLocation();
+
   const currentYear = new Date().getFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [expandedMois, setExpandedMois] = useState<number | null>(null);

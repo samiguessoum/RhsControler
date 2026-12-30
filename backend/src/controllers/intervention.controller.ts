@@ -688,6 +688,10 @@ export const interventionController = {
     try {
       const { id } = req.params;
       const { notesTerrain, creerProchaine, dateRealisee } = req.body;
+      // Une intervention ne peut pas être déclarée réalisée à une date future
+      if (dateRealisee && new Date(dateRealisee).getTime() > Date.now() + 24 * 3600 * 1000) {
+        return res.status(400).json({ error: 'La date de réalisation ne peut pas être dans le futur' });
+      }
 
       const result = await planningService.marquerRealisee(id, req.user!.id, {
         notesTerrain,

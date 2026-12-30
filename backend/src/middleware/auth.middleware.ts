@@ -41,6 +41,33 @@ export function verifyToken(token: string): (AuthUser & { iat?: number }) | null
   }
 }
 
+/**
+ * Garde-fous par rôle appliqués côté serveur (l'interface masque déjà ces menus, mais l'API
+ * doit refuser elle-même) :
+ * - équipes terrain (EQUIPE, SUPER_CHEF_EQUIPE) : pas d'accès aux ventes, achats, finance,
+ *   messagerie et envoi d'e-mails ;
+ * - LECTURE : consultation uniquement, aucune modification.
+ */
+const ROLES_TERRAIN: Role[] = ['EQUIPE', 'SUPER_CHEF_EQUIPE'];
+const PREFIXES_INTERDITS_TERRAIN = [
+  '/commerce/devis', '/commerce/factures', '/commerce/bons-livraison', '/commerce/pipeline', '/commerce/paiements',
+  '/commandes-fournisseurs', '/factures-fournisseurs', '/charges', '/paiements-divers', '/facturation',
+  '/email', '/messagerie/threads', '/messagerie/sync', '/prix-fournisseurs', '/prix-clients', '/tiers/stats',
+  '/dashboard/stats-extended', '/audit',
+];
+const ECRITURES_PERMISES_LECTURE = ['/auth/', '/notifications'];
+
+export function refusParRole(role: Role, method: string, url: string): string | null {
+  const chemin = url.split('?')[0].replace(/^\/api(?=\/)/, '');
+  if (ROLES_TERRAIN.includes(role) && PREFIXES_INTERDITS_TERRAIN.some((p) => chemin === p || chemin.startsWith(p + '/'))) {
+    return 'Accès refusé pour votre rôle';
+  }
+  if (role === 'LECTURE' && method !== 'GET' && method !== 'HEAD' && !ECRITURES_PERMISES_LECTURE.some((p) => chemin.startsWith(p))) {
+    return 'Compte en lecture seule : modification impossible';
+  }
+  return null;
+}
+
 export async function authMiddleware(
   req: AuthRequest,
   res: Response,
@@ -87,6 +114,12 @@ export async function authMiddleware(
       role: user.role,
       employeId: user.employeId,
     };
+
+    const refus = refusParRole(user.role, req.method, req.originalUrl);
+    if (refus) {
+      res.status(403).json({ error: refus, timestamp: new Date().toISOString() });
+      return;
+    }
 
     next();
   } catch (error) {

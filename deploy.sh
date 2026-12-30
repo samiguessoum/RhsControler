@@ -30,8 +30,16 @@ log "Pull du dernier code..."
 git fetch origin main
 git reset --hard origin/main
 
+# Sauvegarde avant toute mise à jour (les migrations modifient la base)
+if docker compose -f docker-compose.prod.yml ps --status running 2>/dev/null | grep -q postgres; then
+  log "Sauvegarde de la base et des fichiers avant mise à jour..."
+  ./backup.sh || fail "Sauvegarde impossible : déploiement arrêté (rien n'a été modifié)."
+fi
+
 log "Build des images Docker..."
-docker compose -f docker-compose.prod.yml build --no-cache
+# Sans --no-cache : les dépendances ne sont réinstallées que si package.json change
+# (plus rapide et moins sensible aux coupures réseau vers npm)
+docker compose -f docker-compose.prod.yml build
 
 log "Arrêt des anciens containers..."
 docker compose -f docker-compose.prod.yml down --remove-orphans

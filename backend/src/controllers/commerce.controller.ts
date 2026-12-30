@@ -506,6 +506,14 @@ export const commerceController = {
   async deleteDevis(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
+      const devis = await prisma.devis.findUnique({ where: { id }, select: { statut: true, _count: { select: { commandes: true } } } });
+      if (!devis) return next(new AppError(404, 'Devis non trouvé'));
+      if (devis._count.commandes > 0) {
+        return next(new AppError(400, 'Ce devis a été transformé en commande : il ne peut plus être supprimé. Annulez-le si nécessaire.'));
+      }
+      if (devis.statut === 'VALIDE' || devis.statut === 'SIGNE') {
+        return next(new AppError(400, 'Un devis validé ou signé ne peut pas être supprimé. Passez-le en « annulé » ou « refusé ».'));
+      }
       await prisma.devis.delete({ where: { id } });
       await createAuditLog(req.user!.id, 'DELETE', 'Devis', id);
       res.json({ message: 'Devis supprimé' });
@@ -898,6 +906,24 @@ export const commerceController = {
   async deleteCommande(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
+      const commande = await prisma.commande.findUnique({
+        where: { id },
+        select: {
+          statut: true,
+          _count: { select: { factures: true } },
+          bonsLivraison: { where: { statut: { not: 'ANNULE' } }, select: { id: true } },
+        },
+      });
+      if (!commande) return next(new AppError(404, 'Commande non trouvée'));
+      if (commande._count.factures > 0) {
+        return next(new AppError(400, 'Cette commande a déjà été facturée : elle ne peut plus être supprimée.'));
+      }
+      if (commande.bonsLivraison.length > 0) {
+        return next(new AppError(400, 'Cette commande a des bons de livraison : annulez-les avant de supprimer la commande.'));
+      }
+      if (commande.statut !== 'BROUILLON' && commande.statut !== 'ANNULEE') {
+        return next(new AppError(400, 'Une commande validée ne peut pas être supprimée. Annulez-la si nécessaire.'));
+      }
       await prisma.commande.delete({ where: { id } });
       await createAuditLog(req.user!.id, 'DELETE', 'Commande', id);
       res.json({ message: 'Commande supprimée' });
@@ -1515,7 +1541,21 @@ export const commerceController = {
   async deleteFacture(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { id } = req.params;
-      const aSupprimer = await prisma.facture.findUnique({ where: { id }, select: { type: true, factureOrigineId: true } });
+      const aSupprimer = await prisma.facture.findUnique({
+        where: { id },
+        select: { type: true, statut: true, factureOrigineId: true, _count: { select: { paiements: true, avoirs: true } } },
+      });
+      if (!aSupprimer) return next(new AppError(404, 'Facture non trouvée'));
+      // Une facture validée a un numéro définitif, des écritures (TVA, G50, stock) et parfois des paiements :
+      // on ne la supprime jamais, on l'annule par un avoir.
+      if (aSupprimer.statut !== 'BROUILLON') {
+        return next(new AppError(400, aSupprimer.type === 'AVOIR'
+          ? 'Un avoir validé ne peut pas être supprimé.'
+          : 'Une facture validée ne peut pas être supprimée. Faites un avoir pour l\'annuler.'));
+      }
+      if (aSupprimer._count.paiements > 0 || aSupprimer._count.avoirs > 0) {
+        return next(new AppError(400, 'Cette facture a des paiements ou des avoirs liés : elle ne peut pas être supprimée.'));
+      }
       await prisma.facture.delete({ where: { id } });
       await createAuditLog(req.user!.id, 'DELETE', 'Facture', id);
       if (aSupprimer?.type === 'AVOIR') await rafraichirFactureOrigine(aSupprimer.factureOrigineId);
@@ -1680,7 +1720,8 @@ export const commerceController = {
 
       // Pour les chèques, on vérifie le reste incluant ce qui est en attente
       const resteAPayer = facture.totalTTC - (facture.totalAvoirs ?? 0) - facture.totalPaye - (facture.totalEnAttente ?? 0);
-      if (data.montant > resteAPayer + 0.01) {
+      // Comparaison au centime près (évite les écarts d'arrondi sans accepter de trop-perçu)
+      if (Math.round(data.montant * 100) > Math.round(resteAPayer * 100)) {
         return res.status(400).json({ error: `Le montant dépasse le reste à payer (${resteAPayer.toFixed(2)})` });
       }
 
