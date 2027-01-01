@@ -17,7 +17,7 @@ import {
 import { prisma } from '../config/database.js';
 import { AppError } from '../lib/errors.js';
 import { cheminLogoEntreprise } from '../utils/logo.js';
-import { compareNumeros } from '../utils/natural-sort.js';
+import { compareNumeros, comparateurDispositifs } from '../utils/natural-sort.js';
 
 // ─── Contenu ─────────────────────────────────────────────────────────────────
 
@@ -248,7 +248,8 @@ export async function brouillonRapport(siteId: string, fieldInterventionId?: str
     sous.push({ type: 'sousTitre', texte: 'Bilan des insectes volants' });
     sous.push({ type: 'texte', texte: "L'équipe a procédé au nettoyage des destructeurs d'insectes et au comptage des cadavres d'insectes, le résultat est indiqué ci-dessous et sur le fichier Excel en annexe." });
     const especes = ['Mouches', 'Moustiques', 'Abeilles', 'Papillons', 'Autres'];
-    const lignes = [...fk].sort((a, b) => compareNumeros(a.device.displayNumber, b.device.displayNumber)).map((c) => {
+    const parDispositifFK = comparateurDispositifs(fk, (c) => c.device);
+    const lignes = [...fk].sort(parDispositifFK).map((c) => {
       const n = (e: string) => c.insectCounts.filter((i) => i.espece.toLowerCase().startsWith(e.toLowerCase().slice(0, 5))).reduce((s, i) => s + i.count, 0);
       const vals = especes.map(n);
       return [c.device.displayNumber, c.device.zone?.nom || '', ...vals.map(String), String(vals.reduce((s, v) => s + v, 0))];

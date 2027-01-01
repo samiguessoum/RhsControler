@@ -634,7 +634,9 @@ export const fieldInterventionController = {
           .map((c) => {
             const d = devMap.get(c.deviceId);
             const t = d ? typeMap.get(d.type) : undefined;
-            const nom = d ? `${t?.label ?? d.type}${t?.numerote === false ? ` (${d.zone?.nom ?? ''})` : ` #${d.displayNumber}`}` : 'Dispositif';
+            // Zone toujours indiquée : avec une numérotation par zone, « #01 » seul serait ambigu
+            const zoneTxt = d?.zone?.nom ? ` (${d.zone.nom})` : '';
+            const nom = d ? `${t?.label ?? d.type}${t?.numerote === false ? zoneTxt : ` #${d.displayNumber}${zoneTxt}`}` : 'Dispositif';
             const quoi = c.avant !== c.apres ? `${c.avant ?? '—'} → ${c.apres ?? '—'}` : c.obs ? 'observation modifiée' : 'comptage modifié';
             return `${nom} : ${quoi}`;
           });
@@ -712,7 +714,7 @@ export const fieldInterventionController = {
         prisma.deviceControl.findMany({
           where: { fieldInterventionId: id },
           include: {
-            device: { select: { displayNumber: true, type: true, nom: true } },
+            device: { select: { displayNumber: true, type: true, nom: true, zone: { select: { nom: true, ordre: true } } } },
             updatedBy: { select: { id: true, prenom: true, nom: true } },
           },
         }),

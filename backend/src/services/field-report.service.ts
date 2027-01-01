@@ -5,7 +5,7 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { prisma } from '../config/database.js';
 import { AppError } from '../lib/errors.js';
 import { formatDateFr as formatDate } from '../utils/date.utils.js';
-import { compareNumeros } from '../utils/natural-sort.js';
+import { compareNumeros, comparateurDispositifs } from '../utils/natural-sort.js';
 import { cheminLogoEntreprise } from '../utils/logo.js';
 
 // ── Polices ───────────────────────────────────────────────────────────────────
@@ -359,7 +359,7 @@ export const fieldReportService = {
             device: {
               select: {
                 id: true, type: true, displayNumber: true, nom: true,
-                zone: { select: { nom: true } },
+                zone: { select: { nom: true, ordre: true } },
               },
             },
             insectCounts: true,
@@ -402,9 +402,11 @@ export const fieldReportService = {
       const visite  = fi.type === 'OPERATION' ? 'Opération de traitement' : 'Visite de contrôle';
 
       // Dans chaque visite : par type (ordre des paramètres) puis par numéro croissant (2 avant 10)
+      // (site numéroté par zone : zone puis numéro)
+      const parDispositif = comparateurDispositifs(fi.controls, (c) => c.device);
       const controlsTries = [...fi.controls].sort((a, b) =>
         (typeConfig.get(a.device.type)?.ordre ?? 999) - (typeConfig.get(b.device.type)?.ordre ?? 999)
-        || compareNumeros(a.device.displayNumber, b.device.displayNumber));
+        || parDispositif(a, b));
 
       for (const ctrl of controlsTries) {
         const zone      = ctrl.device.zone?.nom ?? '—';

@@ -511,6 +511,10 @@ model Site {
   clientId String
   client   Client @relation(fields: [clientId], references: [id])
 
+  // Numérotation des dispositifs : false = unique sur tout le site (Boîte 01 à 30),
+  // true = recommence à 01 dans chaque zone (Dépôt 01 : 01-10, Dépôt 02 : 01-06…)
+  numerotationParZone Boolean @default(false)
+
   // === Identification ===
   code String? // Code site unique (ex: SITE001)
   nom  String // Nom du site
@@ -2059,7 +2063,9 @@ model MonitoringDevice {
 
   controls DeviceControl[]
 
-  @@unique([zoningVersionId, type, displayNumber])
+  // Unicité par zone en base ; sur tout le site en plus, vérifiée par l'API quand Site.numerotationParZone = false
+  @@unique([zoneId, type, displayNumber])
+  @@index([zoningVersionId, type, displayNumber])
   @@index([zoningVersionId])
   @@index([zoneId])
   @@index([type])

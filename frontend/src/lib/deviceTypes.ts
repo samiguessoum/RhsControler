@@ -53,3 +53,32 @@ export function useDeviceTypes() {
     };
   }, [data, isLoading]);
 }
+
+/**
+ * Comparateur de dispositifs : par numéro, ou — si un même numéro existe dans plusieurs zones
+ * (site numéroté par zone) — par zone d'abord, puis numéro.
+ */
+export function comparateurDispositifs<T>(
+  liste: T[],
+  dev: (x: T) => { type: string; displayNumber?: string | null; zoneOrdre?: number | null; zoneNom?: string | null } | null | undefined,
+) {
+  const vus = new Set<string>();
+  let parZone = false;
+  for (const x of liste) {
+    const d = dev(x);
+    if (!d) continue;
+    const k = `${d.type}|${d.displayNumber ?? ''}`;
+    if (vus.has(k)) { parZone = true; break; }
+    vus.add(k);
+  }
+  return (a: T, b: T) => {
+    const da = dev(a), db = dev(b);
+    if (parZone) {
+      const oz = (da?.zoneOrdre ?? 0) - (db?.zoneOrdre ?? 0);
+      if (oz) return oz;
+      const nz = compareNumeros(da?.zoneNom, db?.zoneNom);
+      if (nz) return nz;
+    }
+    return compareNumeros(da?.displayNumber, db?.displayNumber);
+  };
+}

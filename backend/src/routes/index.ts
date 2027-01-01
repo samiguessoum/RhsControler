@@ -564,6 +564,8 @@ router.get('/facturation/stats/top-clients', authMiddleware, canDo('viewFacturat
 // ============ ZONING ============
 // Versions de zoning par site
 router.get('/sites/:siteId/zoning-versions', authMiddleware, zoningController.listVersions);
+router.get('/sites/:siteId/numerotation', authMiddleware, zoningController.getNumerotation);
+router.put('/sites/:siteId/numerotation', authMiddleware, canDo('manageInterventions'), zoningController.setNumerotation);
 router.get('/zoning-versions/:id', authMiddleware, zoningController.getVersion);
 router.post('/sites/:siteId/zoning-versions', authMiddleware, canDo('manageInterventions'), zoningController.createVersion);
 router.patch('/zoning-versions/:id', authMiddleware, canDo('manageInterventions'), zoningController.updateVersion);

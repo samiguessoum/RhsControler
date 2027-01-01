@@ -1681,6 +1681,15 @@ export const settingsApi = {
 
 // ─── Zoning API ───────────────────────────────────────────────────────────────
 export const zoningApi = {
+  // Numérotation des dispositifs du site : par zone (01 dans chaque zone) ou sur tout le site
+  getNumerotation: async (siteId: string): Promise<{ parZone: boolean }> => {
+    const { data } = await api.get(`/sites/${siteId}/numerotation`);
+    return data;
+  },
+  setNumerotation: async (siteId: string, parZone: boolean): Promise<{ parZone: boolean }> => {
+    const { data } = await api.put(`/sites/${siteId}/numerotation`, { parZone });
+    return data;
+  },
   // Versions
   listVersions: async (siteId: string) => {
     const { data } = await api.get(`/sites/${siteId}/zoning-versions`);

@@ -445,6 +445,18 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
   const [importFile, setImportFile] = useState<File | null>(null);
   const [createForm, setCreateForm] = useState({ nom: '', notes: '' });
 
+  // Numérotation des dispositifs : sur tout le site (défaut) ou recommence à 01 dans chaque zone
+  const { data: numerotation } = useQuery({ queryKey: ['numerotation', siteId], queryFn: () => zoningApi.getNumerotation(siteId) });
+  const parZone = numerotation?.parZone ?? false;
+  const numerotationMut = useMutation({
+    mutationFn: (v: boolean) => zoningApi.setNumerotation(siteId, v),
+    onSuccess: (r) => {
+      qc.setQueryData(['numerotation', siteId], r);
+      toast.success(r.parZone ? 'Numérotation par zone : chaque zone recommence à 01' : 'Numérotation sur tout le site');
+    },
+    onError: (error: any) => toast.error(error?.response?.data?.error || 'Changement impossible', { duration: 12000 }),
+  });
+
   const importMut = useMutation({
     mutationFn: () => zoningApi.importZoning(importVersionId, importFile!),
     onSuccess: (result) => {
@@ -552,7 +564,26 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Versions de zoning</h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex items-center gap-1 rounded-lg border bg-white p-0.5 text-xs" title="Comment les dispositifs de ce site sont numérotés">
+            <span className="px-2 text-gray-500">Numérotation</span>
+            <button
+              type="button"
+              disabled={numerotationMut.isPending}
+              onClick={() => parZone && numerotationMut.mutate(false)}
+              className={cn('rounded-md px-2.5 py-1', !parZone ? 'bg-green-600 text-white' : 'text-gray-600 hover:bg-gray-100')}
+            >
+              Sur tout le site
+            </button>
+            <button
+              type="button"
+              disabled={numerotationMut.isPending}
+              onClick={() => !parZone && numerotationMut.mutate(true)}
+              className={cn('rounded-md px-2.5 py-1', parZone ? 'bg-green-600 text-white' : 'text-gray-600 hover:bg-gray-100')}
+            >
+              Par zone (01 dans chaque zone)
+            </button>
+          </div>
           {versions.length > 0 && (
             <Button
               variant="outline"
@@ -696,20 +727,19 @@ function ZoningTab({ siteId, versions }: { siteId: string; versions: ZoningVersi
                   ) : (
                     <div className="space-y-4">
                       {(() => {
-                        // Max numéro existant par type, sur l'ensemble de la version
-                        const maxByType = version.zones
-                          .flatMap((z) => z.devices ?? [])
-                          .reduce((acc, d) => {
-                            const n = parseInt(d.displayNumber, 10);
-                            if (!isNaN(n)) acc[d.type] = Math.max(acc[d.type] ?? 0, n);
-                            return acc;
-                          }, {} as Partial<Record<DeviceType, number>>);
+                        // Max numéro existant par type : dans la zone (numérotation par zone) ou sur toute la version
+                        const maxDe = (devs: { type: DeviceType; displayNumber: string }[]) => devs.reduce((acc, d) => {
+                          const n = parseInt(d.displayNumber, 10);
+                          if (!isNaN(n)) acc[d.type] = Math.max(acc[d.type] ?? 0, n);
+                          return acc;
+                        }, {} as Partial<Record<DeviceType, number>>);
+                        const maxVersion = maxDe(version.zones.flatMap((z) => z.devices ?? []));
                         return version.zones.map((zone) => (
                           <ZoneCard
                             key={zone.id}
                             zone={zone}
                             versionId={version.id}
-                            maxByType={maxByType}
+                            maxByType={parZone ? maxDe(zone.devices ?? []) : maxVersion}
                             selectMode={selectMode}
                             selected={selected}
                             onToggle={toggleSelection}

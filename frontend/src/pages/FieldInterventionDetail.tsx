@@ -40,7 +40,7 @@ import type {
   FICheckCategory,
 } from '@/types';
 import { useAuthStore } from '@/store/auth.store';
-import { useDeviceTypes, estNumerote, compareNumeros } from '@/lib/deviceTypes';
+import { useDeviceTypes, estNumerote, compareNumeros, comparateurDispositifs } from '@/lib/deviceTypes';
 
 // ─── Constantes ────────────────────────────────────────────────────────────
 
@@ -409,9 +409,11 @@ export function FieldInterventionDetailPage() {
 
   // Dispositifs regroupés par type, triés, pour chaque catégorie
   const devicesByType = useMemo(() => {
-    const allDevices = zones.flatMap((z) =>
-      (z.devices || []).map((d) => ({ ...d, zoneName: z.nom, zoneEtage: z.etage }))
+    const allDevices = zones.flatMap((z, zi) =>
+      (z.devices || []).map((d) => ({ ...d, zoneName: z.nom, zoneEtage: z.etage, zoneOrdre: (z as any).ordre ?? zi }))
     );
+    // Numérotation par zone : les « #01 » de chaque zone sont regroupés par zone
+    const parDispositif = comparateurDispositifs(allDevices, (d) => ({ type: d.type, displayNumber: d.displayNumber, zoneOrdre: d.zoneOrdre, zoneNom: d.zoneName }));
     // Ordre des paramètres, puis types inconnus éventuels
     const typeOrder: DeviceType[] = [...new Set([...deviceTypes.types.map((t) => t.code), ...allDevices.map((d) => d.type)])];
     return typeOrder.map((type) => ({
@@ -419,7 +421,7 @@ export function FieldInterventionDetailPage() {
       config: deviceTypes.get(type),
       devices: allDevices
         .filter((d) => d.type === type)
-        .sort((a, b) => compareNumeros(a.displayNumber, b.displayNumber)),
+        .sort(parDispositif),
     })).filter((g) => g.devices.length > 0);
   }, [zones, deviceTypes]);
 
@@ -1109,12 +1111,13 @@ export function FieldInterventionDetailPage() {
                   <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">État actuel par dispositif</p>
                   <div className="space-y-1">
                     {[...auditData.controls]
-                      .sort((a: any, b: any) => compareNumeros(a.device?.displayNumber, b.device?.displayNumber))
+                      .sort(comparateurDispositifs(auditData.controls, (c: any) => c.device && ({ type: c.device.type, displayNumber: c.device.displayNumber, zoneNom: c.device.zone?.nom })))
                       .map((ctrl: any) => (
                         <div key={ctrl.id} className="flex items-center justify-between gap-2 py-1.5 border-b last:border-0 text-sm">
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="font-medium shrink-0">
                               {estNumerote(deviceTypes.get(ctrl.device?.type)) ? `#${ctrl.device?.displayNumber}` : deviceTypes.get(ctrl.device?.type).label}
+                              {ctrl.device?.zone?.nom && <span className="ml-1 text-xs text-gray-400">· {ctrl.device.zone.nom}</span>}
                             </span>
                             <span className="text-gray-500 truncate text-xs">{ctrl.device?.nom || ''}</span>
                             {ctrl.statusCode && (

@@ -19,28 +19,42 @@ const normalize = (s: string) => s.trim().toLowerCase();
 const toDeviceTypeCode = (s: string) =>
   s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
 
-// Violation de @@unique([zoningVersionId, type, displayNumber]) (ex. ajout simultané par deux utilisateurs)
+// Violation de @@unique([zoneId, type, displayNumber]) (ex. ajout simultané par deux utilisateurs)
 const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === 'P2002';
 
 const formatNumbers = (nums: string[]) => nums.map((n) => `#${n}`).join(', ');
 
-// Numéros déjà pris pour ce type dans la version (comparaison exacte : "01" ≠ "1")
-async function findTakenNumbers(zoningVersionId: string, type: string, numbers: string[], excludeId?: string) {
+/** Le site numérote-t-il ses dispositifs par zone (01 dans chaque zone) ou sur tout le site ? */
+async function numerotationParZone(zoningVersionId: string): Promise<boolean> {
+  const v = await prisma.zoningVersion.findUnique({ where: { id: zoningVersionId }, select: { site: { select: { numerotationParZone: true } } } });
+  return !!v?.site?.numerotationParZone;
+}
+
+// Numéros déjà pris pour ce type (comparaison exacte : "01" ≠ "1") —
+// dans la zone si le site numérote par zone, sinon dans toute la version du zoning
+async function findTakenNumbers(
+  portee: { zoningVersionId: string; zoneId: string; parZone: boolean },
+  type: string, numbers: string[], excludeId?: string,
+) {
   const taken = await prisma.monitoringDevice.findMany({
-    where: { zoningVersionId, type, displayNumber: { in: numbers }, ...(excludeId && { id: { not: excludeId } }) },
+    where: {
+      ...(portee.parZone ? { zoneId: portee.zoneId } : { zoningVersionId: portee.zoningVersionId }),
+      type, displayNumber: { in: numbers }, ...(excludeId && { id: { not: excludeId } }),
+    },
     select: { displayNumber: true },
   });
   return taken.map((d) => d.displayNumber);
 }
 
-async function duplicateNumberError(type: string, numbers: string[]) {
+async function duplicateNumberError(type: string, numbers: string[], parZone = false) {
   const config = await prisma.deviceTypeConfig.findUnique({ where: { code: type } });
   const label = config?.label ?? type;
+  const ou = parZone ? 'dans cette zone' : 'dans ce zoning';
   return new AppError(
     409,
     numbers.length === 1
-      ? `Le numéro ${formatNumbers(numbers)} existe déjà pour le type « ${label} » dans ce zoning`
-      : `Les numéros ${formatNumbers(numbers)} existent déjà pour le type « ${label} » dans ce zoning`
+      ? `Le numéro ${formatNumbers(numbers)} existe déjà pour le type « ${label} » ${ou}`
+      : `Les numéros ${formatNumbers(numbers)} existent déjà pour le type « ${label} » ${ou}`
   );
 }
 
@@ -54,6 +68,50 @@ async function assertDeviceType(code: string) {
 export const zoningController = {
 
   // GET /api/sites/:siteId/zoning-versions
+  // GET /api/sites/:siteId/numerotation — mode de numérotation des dispositifs du site
+  async getNumerotation(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const site = await prisma.site.findUnique({ where: { id: req.params.siteId }, select: { numerotationParZone: true } });
+      if (!site) throw new AppError(404, 'Site introuvable');
+      res.json({ parZone: site.numerotationParZone });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // PUT /api/sites/:siteId/numerotation { parZone } — numérotation par zone ou sur tout le site
+  async setNumerotation(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const { siteId } = req.params;
+      const parZone = req.body?.parZone === true;
+      const site = await prisma.site.findUnique({ where: { id: siteId }, select: { numerotationParZone: true } });
+      if (!site) throw new AppError(404, 'Site introuvable');
+      if (!parZone && site.numerotationParZone) {
+        // Retour à une numérotation sur tout le site : impossible si un numéro existe dans deux zones
+        const devices = await prisma.monitoringDevice.findMany({
+          where: { zoningVersion: { siteId, statut: { in: ['DRAFT', 'ACTIVE'] } } },
+          select: { zoningVersionId: true, type: true, displayNumber: true, zone: { select: { nom: true } } },
+        });
+        const vus = new Map<string, string>();
+        const doublons: string[] = [];
+        for (const d of devices) {
+          const k = `${d.zoningVersionId}|${d.type}|${d.displayNumber}`;
+          const z = vus.get(k);
+          if (z !== undefined && doublons.length < 5) doublons.push(`#${d.displayNumber} (${z} et ${d.zone?.nom ?? '?'})`);
+          else vus.set(k, d.zone?.nom ?? '?');
+        }
+        if (doublons.length) {
+          throw new AppError(409, `Impossible de revenir à une numérotation sur tout le site : numéros présents dans plusieurs zones, par ex. ${doublons.join(', ')}. Renumérotez-les d'abord.`);
+        }
+      }
+      await prisma.site.update({ where: { id: siteId }, data: { numerotationParZone: parZone } });
+      await createAuditLog(req.user!.id, 'UPDATE', 'Site', siteId, { before: { numerotationParZone: site.numerotationParZone }, after: { numerotationParZone: parZone } });
+      res.json({ parZone });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async listVersions(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { siteId } = req.params;
@@ -224,8 +282,9 @@ export const zoningController = {
       const zone = await prisma.zone.findUnique({ where: { id: zoneId } });
       if (!zone) throw new AppError(404, 'Zone introuvable');
 
-      const taken = await findTakenNumbers(zone.zoningVersionId, type, [displayNumber]);
-      if (taken.length > 0) throw await duplicateNumberError(type, taken);
+      const parZone = await numerotationParZone(zone.zoningVersionId);
+      const taken = await findTakenNumbers({ zoningVersionId: zone.zoningVersionId, zoneId, parZone }, type, [displayNumber]);
+      if (taken.length > 0) throw await duplicateNumberError(type, taken, parZone);
 
       const device = await prisma.monitoringDevice.create({
         data: {
@@ -268,8 +327,10 @@ export const zoningController = {
       const zone = await prisma.zone.findUnique({ where: { id: zoneId } });
       if (!zone) throw new AppError(404, 'Zone introuvable');
 
-      const taken = await findTakenNumbers(zone.zoningVersionId, type, numbers);
-      if (taken.length > 0) throw await duplicateNumberError(type, taken);
+      const parZone = await numerotationParZone(zone.zoningVersionId);
+      const portee = { zoningVersionId: zone.zoningVersionId, zoneId, parZone };
+      const taken = await findTakenNumbers(portee, type, numbers);
+      if (taken.length > 0) throw await duplicateNumberError(type, taken, parZone);
 
       try {
         const result = await prisma.monitoringDevice.createMany({
@@ -287,8 +348,8 @@ export const zoningController = {
       } catch (err) {
         // Numéro pris entre la vérification et l'insertion : rien n'a été créé (instruction unique)
         if (isUniqueViolation(err)) {
-          const nowTaken = await findTakenNumbers(zone.zoningVersionId, type, numbers);
-          throw await duplicateNumberError(type, nowTaken.length > 0 ? nowTaken : numbers);
+          const nowTaken = await findTakenNumbers(portee, type, numbers);
+          throw await duplicateNumberError(type, nowTaken.length > 0 ? nowTaken : numbers, parZone);
         }
         throw err;
       }
@@ -304,10 +365,18 @@ export const zoningController = {
       const { nom, statut, displayNumber, zoneId, dateInstallation, dateRetrait, planId, planX, planY, notes, metadata } = req.body;
       const existing = await prisma.monitoringDevice.findUnique({ where: { id } });
       if (!existing) throw new AppError(404, 'Dispositif introuvable');
-      if (displayNumber !== undefined && displayNumber !== existing.displayNumber) {
-        if (!String(displayNumber).trim()) throw new AppError(400, 'Le numéro est requis');
-        const taken = await findTakenNumbers(existing.zoningVersionId, existing.type, [displayNumber], id);
-        if (taken.length > 0) throw await duplicateNumberError(existing.type, taken);
+      const numeroCible = displayNumber !== undefined ? displayNumber : existing.displayNumber;
+      const zoneCible = zoneId || existing.zoneId;
+      if (zoneId && zoneId !== existing.zoneId) {
+        const z = await prisma.zone.findUnique({ where: { id: zoneId }, select: { zoningVersionId: true } });
+        if (!z || z.zoningVersionId !== existing.zoningVersionId) throw new AppError(400, 'Zone invalide pour ce zoning');
+      }
+      if (displayNumber !== undefined && !String(displayNumber).trim()) throw new AppError(400, 'Le numéro est requis');
+      // Numéro changé, ou dispositif déplacé dans une autre zone : le numéro doit y être libre
+      if (numeroCible !== existing.displayNumber || zoneCible !== existing.zoneId) {
+        const parZone = await numerotationParZone(existing.zoningVersionId);
+        const taken = await findTakenNumbers({ zoningVersionId: existing.zoningVersionId, zoneId: zoneCible, parZone }, existing.type, [numeroCible], id);
+        if (taken.length > 0) throw await duplicateNumberError(existing.type, taken, parZone);
       }
       const device = await prisma.monitoringDevice.update({
         where: { id },
@@ -317,7 +386,7 @@ export const zoningController = {
     } catch (err) {
       if (isUniqueViolation(err)) {
         const existing = await prisma.monitoringDevice.findUnique({ where: { id: req.params.id } });
-        if (existing) return next(await duplicateNumberError(existing.type, [req.body.displayNumber]));
+        if (existing) return next(await duplicateNumberError(existing.type, [req.body.displayNumber ?? existing.displayNumber], await numerotationParZone(existing.zoningVersionId)));
       }
       next(err);
     }
@@ -615,9 +684,13 @@ export const zoningController = {
       // Lignes ignorées : type inconnu, numéro déjà présent dans le zoning, ou en double dans le fichier
       const existingDevices = await prisma.monitoringDevice.findMany({
         where: { zoningVersionId: versionId },
-        select: { type: true, displayNumber: true },
+        select: { type: true, displayNumber: true, zone: { select: { nom: true } } },
       });
-      const takenKeys = new Set(existingDevices.map((d) => `${d.type}\u0000${d.displayNumber}`));
+      // Site numéroté par zone : un même numéro peut exister dans deux zones différentes
+      const parZone = await numerotationParZone(versionId);
+      const cle = (zoneNom: string, type: string, numero: string) =>
+        `${parZone ? zoneNom.trim() : ''}\u0000${type}\u0000${numero}`;
+      const takenKeys = new Set(existingDevices.map((d) => cle(d.zone?.nom ?? '', d.type, d.displayNumber)));
       const fileKeys = new Map<string, number>(); // clé → première ligne du fichier
       const skipped: { line: number; reason: string }[] = [];
       const toCreate: (Row & { deviceType: string })[] = [];
@@ -648,9 +721,9 @@ export const zoningController = {
           }
           row.numero = numeroInterne(deviceType);
         }
-        const key = `${deviceType}\u0000${row.numero}`;
+        const key = cle(row.zone, deviceType, row.numero);
         if (takenKeys.has(key)) {
-          skipped.push({ line: row.line, reason: `${row.type} #${row.numero} existe déjà dans ce zoning` });
+          skipped.push({ line: row.line, reason: `${row.type} #${row.numero} existe déjà ${parZone ? `dans la zone ${row.zone}` : 'dans ce zoning'}` });
           continue;
         }
         const firstLine = fileKeys.get(key);
