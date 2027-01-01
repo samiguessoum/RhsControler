@@ -1942,6 +1942,9 @@ model CompanySettings {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  // Analyse des tendances automatique : états d'activité / d'anomalie, seuils (voir analyse-tendances.service.ts)
+  analyseTendances Json?
 }
 
 // ============================================================

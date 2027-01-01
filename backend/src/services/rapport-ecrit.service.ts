@@ -18,6 +18,8 @@ import { prisma } from '../config/database.js';
 import { AppError } from '../lib/errors.js';
 import { cheminLogoEntreprise } from '../utils/logo.js';
 import { compareNumeros, comparateurDispositifs } from '../utils/natural-sort.js';
+import { analyserFiche } from './analyse-tendances.service.js';
+import logger from '../lib/logger.js';
 
 // ─── Contenu ─────────────────────────────────────────────────────────────────
 
@@ -272,6 +274,16 @@ export async function brouillonRapport(siteId: string, fieldInterventionId?: str
       type: 'liste',
       items: autres.map((s) => `${s.subType.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase())} : ${s.statut === 'OK' ? 'RAS' : s.statut === 'PAS_OK' ? 'anomalie' : ''}${s.commentaire ? ` — ${s.commentaire}` : ''}`),
     });
+  }
+
+  // Analyse des tendances : comparaison automatique avec les visites précédentes (modifiable ensuite)
+  if (fi) {
+    try {
+      const analyse = await analyserFiche(fi.id);
+      if (analyse) blocs.push(...analyse.blocs);
+    } catch (err) {
+      logger.warn({ err }, 'Analyse des tendances indisponible');
+    }
   }
 
   if (fi?.commentaire?.trim()) {

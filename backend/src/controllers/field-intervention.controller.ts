@@ -7,6 +7,7 @@ import logger from '../lib/logger.js';
 import planningService from '../services/planning.service.js';
 import { userCan } from '../middleware/role.middleware.js';
 import { compareNumeros } from '../utils/natural-sort.js';
+import { analyserFiche, lireReglages, normaliserReglages, REGLAGES_DEFAUT } from '../services/analyse-tendances.service.js';
 
 const STATUTS_TERRAIN = ['DRAFT', 'IN_PROGRESS'];
 
@@ -997,6 +998,40 @@ export const fieldInterventionController = {
   },
 
   // GET /api/sites/:siteId/rapport-brouillon?fieldInterventionId=… — rapport pré-rempli depuis une fiche
+  // GET /api/field-interventions/:id/analyse-tendances — analyse automatique de cette visite
+  async analyseTendances(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const r = await analyserFiche(req.params.id);
+      if (!r) throw new AppError(404, 'Fiche introuvable');
+      res.json(r);
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // GET /api/settings/analyse-tendances — réglages (états et seuils)
+  async getReglagesAnalyse(_req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      res.json({ reglages: await lireReglages(), defaut: REGLAGES_DEFAUT });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  // PUT /api/settings/analyse-tendances
+  async setReglagesAnalyse(req: AuthRequest, res: Response, next: NextFunction) {
+    try {
+      const reglages = normaliserReglages(req.body?.reglages ?? req.body);
+      const s = await prisma.companySettings.findFirst({ select: { id: true } });
+      if (!s) throw new AppError(400, "Renseignez d'abord les paramètres de l'entreprise");
+      await prisma.companySettings.update({ where: { id: s.id }, data: { analyseTendances: reglages as any } });
+      await createAuditLog(req.user!.id, 'UPDATE', 'CompanySettings', s.id, { after: { analyseTendances: reglages } });
+      res.json({ reglages });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async brouillonRapportEcrit(req: AuthRequest, res: Response, next: NextFunction) {
     try {
       const { brouillonRapport } = await import('../services/rapport-ecrit.service.js');

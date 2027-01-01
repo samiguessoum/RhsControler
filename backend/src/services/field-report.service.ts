@@ -6,6 +6,8 @@ import { prisma } from '../config/database.js';
 import { AppError } from '../lib/errors.js';
 import { formatDateFr as formatDate } from '../utils/date.utils.js';
 import { compareNumeros, comparateurDispositifs } from '../utils/natural-sort.js';
+import { analyserPeriode, LIBELLE_NIVEAU } from './analyse-tendances.service.js';
+import logger from '../lib/logger.js';
 import { cheminLogoEntreprise } from '../utils/logo.js';
 
 // ── Polices ───────────────────────────────────────────────────────────────────
@@ -461,6 +463,53 @@ export const fieldReportService = {
       }
     }
     workbook.created = new Date();
+
+    // ── 0. SYNTHÈSE — analyse des tendances de la période (règles, voir analyse-tendances.service) ──
+    try {
+      const analyse = await analyserPeriode(siteId, dateFrom, dateTo);
+      if (analyse) {
+        const shSyn = workbook.addWorksheet(nomFeuille('Synthèse'));
+        shSyn.properties.tabColor = { argb: 'FF16A34A' };
+        shSyn.getColumn(1).width = 16;
+        shSyn.getColumn(2).width = 22;
+        for (let c = 3; c <= 6; c++) shSyn.getColumn(c).width = 20;
+        addTitle(shSyn, `SYNTHÈSE — ${site.nom} — du ${formatDate(dateFrom)} au ${formatDate(dateTo)}`, 6);
+        const niv = shSyn.addRow([`Niveau : ${LIBELLE_NIVEAU[analyse.niveau]}`]);
+        niv.font = { bold: true, size: 12, color: { argb: analyse.niveau === 'PREOCCUPANTE' ? 'FFB91C1C' : analyse.niveau === 'A_SURVEILLER' ? 'FFB45309' : 'FF15803D' } };
+        shSyn.mergeCells(niv.number, 1, niv.number, 6);
+        shSyn.addRow([]);
+
+        // Évolution visite par visite sur la période
+        const avecBoites = analyse.evolution.some((e) => e.boites !== '—');
+        const avecPieges = analyse.evolution.some((e) => e.pieges !== '—');
+        const avecFK = analyse.evolution.some((e) => e.fk !== null);
+        styleHeader(shSyn.addRow(['Date', 'Opération / visite', ...(avecBoites ? ['Boîtes consommées'] : []), ...(avecPieges ? ['Pièges avec capture'] : []), ...(avecFK ? ['Insectes volants'] : []), 'Anomalies matériel']));
+        for (const e of analyse.evolution) {
+          const r = shSyn.addRow([formatDate(e.date), e.visite, ...(avecBoites ? [e.boites] : []), ...(avecPieges ? [e.pieges] : []), ...(avecFK ? [e.fk ?? ''] : []), e.anomalies]);
+          r.eachCell((c) => { c.border = ALL_BORDERS; });
+        }
+        shSyn.addRow([]);
+
+        // Texte de l'analyse (dernière visite de la période comparée aux précédentes)
+        const ligneTexte = (t: string, opts: { gras?: boolean; couleur?: string; retrait?: boolean } = {}) => {
+          const r = shSyn.addRow([opts.retrait ? `   • ${t}` : t]);
+          r.font = { bold: !!opts.gras, color: opts.couleur ? { argb: opts.couleur } : undefined };
+          r.alignment = { wrapText: true, vertical: 'top' };
+          shSyn.mergeCells(r.number, 1, r.number, 6);
+          r.height = Math.max(16, Math.ceil(t.length / 110) * 15);
+        };
+        for (const b of analyse.blocs) {
+          if (b.type === 'titre') ligneTexte(`ANALYSE DE LA DERNIÈRE VISITE (${formatDate(analyse.evolution[analyse.evolution.length - 1].date)})`, { gras: true, couleur: 'FF1F3864' });
+          else if (b.type === 'sousTitre') { shSyn.addRow([]); ligneTexte(b.texte, { gras: true }); }
+          else if (b.type === 'texte') ligneTexte(b.texte);
+          else if (b.type === 'liste') b.items.forEach((it) => ligneTexte(it, { retrait: true }));
+          else if (b.type === 'conclusion') { shSyn.addRow([]); ligneTexte(b.texte, { gras: true }); (b.items ?? []).forEach((it) => ligneTexte(it, { retrait: true })); }
+          // le tableau d'évolution est déjà en tête de feuille
+        }
+      }
+    } catch (err) {
+      logger.warn({ err }, 'Synthèse Excel indisponible');
+    }
 
     // ── 1. LÉGENDE ────────────────────────────────────────────────────────────
     const shLeg = workbook.addWorksheet(nomFeuille('Légende'));

@@ -628,6 +628,9 @@ router.put('/field-reports/:id/written', authMiddleware, canDo('manageInterventi
 
 // Rapports écrits (PDF)
 router.get('/sites/:siteId/rapport-context', authMiddleware, canDo('manageInterventions'), fieldInterventionController.getWrittenReportContext);
+router.get('/field-interventions/:id/analyse-tendances', authMiddleware, fieldInterventionController.analyseTendances);
+router.get('/settings/analyse-tendances', authMiddleware, fieldInterventionController.getReglagesAnalyse);
+router.put('/settings/analyse-tendances', authMiddleware, canDo('manageSettings'), fieldInterventionController.setReglagesAnalyse);
 router.get('/sites/:siteId/rapport-brouillon', authMiddleware, canDo('manageInterventions'), fieldInterventionController.brouillonRapportEcrit);
 router.get('/sites/:siteId/written-reports', authMiddleware, fieldInterventionController.listWrittenReports);
 router.post('/sites/:siteId/written-reports', authMiddleware, canDo('manageInterventions'), fieldInterventionController.generateWrittenReport);

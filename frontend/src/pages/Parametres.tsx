@@ -30,6 +30,7 @@ import { useAuthStore } from '@/store/auth.store';
 import type { Prestation, User, Role, Employe, Poste, CompanySettings, UpdateCompanySettingsInput, ProduitService, EmailProfile, EmailProfileType, DeviceTypeConfig, DeviceTypeMode } from '@/types';
 import { DEVICE_TYPE_MODE_LABELS } from '@/lib/deviceTypes';
 import { DeletionUsages } from '@/components/DeletionUsages';
+import { ReglagesAnalyseTendances } from '@/components/parametres/ReglagesAnalyseTendances';
 
 // ── Profils SMTP / Email ──────────────────────────────────────
 
@@ -2575,8 +2576,9 @@ export function ParametresPage() {
         </TabsContent>
 
         {canDo('manageSettings') && (
-          <TabsContent value="dispositifs">
+          <TabsContent value="dispositifs" className="space-y-6">
             <DispositifsZoning />
+            <ReglagesAnalyseTendances />
           </TabsContent>
         )}
 

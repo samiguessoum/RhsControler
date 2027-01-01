@@ -40,6 +40,7 @@ import type {
   FICheckCategory,
 } from '@/types';
 import { useAuthStore } from '@/store/auth.store';
+import { EncartAnalyseTendances } from '@/components/rapports/EncartAnalyseTendances';
 import { useDeviceTypes, estNumerote, compareNumeros, comparateurDispositifs } from '@/lib/deviceTypes';
 
 // ─── Constantes ────────────────────────────────────────────────────────────
@@ -896,6 +897,9 @@ export function FieldInterventionDetailPage() {
           )}
         </div>
       )}
+
+      {/* Analyse des tendances (bureau) : fiche envoyée ou validée */}
+      {isOffice && (isValidee || fi.statut === 'SUBMITTED') && <EncartAnalyseTendances fieldInterventionId={fi.id} />}
 
       {/* Avancement global + accès direct au prochain dispositif à remplir */}
       {totalDispositifs > 0 && fi.statut !== 'CANCELLED' && (
