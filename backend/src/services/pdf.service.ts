@@ -1957,6 +1957,9 @@ export async function generateFichePrevisionnellePDF(
   data: import('./fiche-previsionnelle.service.js').FichePrevisionnelleData
 ): Promise<Buffer> {
   await refreshCompanyInfo();
+  // « Alger, le … » : ville des documents (Paramètres → Entreprise), pas la commune du siège
+  const reglage = await prisma.companySettings.findFirst({ select: { villeDocuments: true } }).catch(() => null);
+  const villeDocuments = reglage?.villeDocuments?.trim() || 'Alger';
 
   return new Promise((resolve, reject) => {
     try {
@@ -1986,7 +1989,7 @@ export async function generateFichePrevisionnellePDF(
         doc.font('Helvetica-Bold').fontSize(14).fillColor(FP.texte).text(COMPANY_INFO.name, m, y + 18, { width: 260 });
       }
       const rx = m + W - 200;
-      const ville = COMPANY_INFO.city ? COMPANY_INFO.city.replace(/^\d+\s*/, '') : '';
+      const ville = villeDocuments;
       doc.font('Helvetica-Bold').fontSize(9).fillColor(FP.texte).text(`Réf. : ${data.ref}`, rx, y + 14, { width: 200, align: 'right' });
       doc.font('Helvetica').fontSize(9).text(`${ville ? `${ville}, le` : 'Le'} ${formatDate(data.dateEmission)}`, rx, y + 27, { width: 200, align: 'right' });
       y += 66;

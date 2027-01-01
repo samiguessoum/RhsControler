@@ -880,6 +880,7 @@ export function ParametresPage() {
         adresse: settings.adresse || '',
         codePostal: settings.codePostal || '',
         ville: settings.ville || '',
+        villeDocuments: settings.villeDocuments || '',
         pays: settings.pays || '',
         telephone: settings.telephone || '',
         fax: settings.fax || '',
@@ -1546,6 +1547,18 @@ export function ParametresPage() {
                           value={settingsForm.ville || ''}
                           onChange={(e) => handleSettingsChange('ville', e.target.value)}
                         />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="villeDocuments">Ville des documents</Label>
+                        <Input
+                          id="villeDocuments"
+                          placeholder="Alger"
+                          value={settingsForm.villeDocuments || ''}
+                          onChange={(e) => handleSettingsChange('villeDocuments', e.target.value)}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          Écrite dans « Alger, le … » des rapports, attestations et fiches prévisionnelles. L'adresse du siège ne change pas.
+                        </p>
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="pays">Pays</Label>

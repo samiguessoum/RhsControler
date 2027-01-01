@@ -2042,6 +2042,7 @@ export interface CompanySettings {
   adresse?: string;
   codePostal?: string;
   ville?: string;
+  villeDocuments?: string | null;
   pays?: string;
   telephone?: string;
   fax?: string;
@@ -2123,6 +2124,7 @@ export interface UpdateCompanySettingsInput {
   adresse?: string;
   codePostal?: string;
   ville?: string;
+  villeDocuments?: string | null;
   pays?: string;
   telephone?: string;
   fax?: string;

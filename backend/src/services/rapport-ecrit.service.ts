@@ -104,9 +104,10 @@ const joindre = (l: string[]) => (l.length <= 1 ? l.join('') : `${l.slice(0, -1)
 export async function brouillonRapport(siteId: string, fieldInterventionId?: string): Promise<{ contenu: ContenuRapport; fieldInterventionId: string | null }> {
   const site = await prisma.site.findUnique({ where: { id: siteId }, include: { client: { select: { nomEntreprise: true } } } });
   if (!site) throw new AppError(404, 'Site introuvable');
-  const settings = await prisma.companySettings.findFirst({ select: { nomEntreprise: true, ville: true } });
+  const settings = await prisma.companySettings.findFirst({ select: { nomEntreprise: true, villeDocuments: true } });
   const societe = (settings?.nomEntreprise || 'Rayan Hygiène Services').replace(/^SARL\s+/i, '').toUpperCase();
-  const ville = settings?.ville || 'Alger';
+  // « Alger, le … » : ville des documents (Paramètres → Entreprise), pas la commune du siège
+  const ville = settings?.villeDocuments?.trim() || 'Alger';
 
   const fi = await prisma.fieldIntervention.findFirst({
     where: fieldInterventionId ? { id: fieldInterventionId, siteId } : { siteId, statut: { in: ['VALIDATED', 'SUBMITTED', 'IN_PROGRESS'] } },

@@ -164,7 +164,8 @@ export const attestationService = {
       throw new Error("Cette attestation est disponible uniquement pour les interventions de type OPERATION");
     }
 
-    const ville = options.ville?.trim() || 'Alger';
+    const reglage = await prisma.companySettings.findFirst({ select: { villeDocuments: true } }).catch(() => null);
+    const ville = options.ville?.trim() || reglage?.villeDocuments?.trim() || 'Alger';
     const prestataireNom = options.prestataireNom?.trim() || 'RAYAN HYGIENE SERVICES';
     const clientNom = intervention.client?.nomEntreprise?.trim() || 'CLIENT';
     const clientFormeJuridique = intervention.client?.formeJuridique?.trim() || '';
