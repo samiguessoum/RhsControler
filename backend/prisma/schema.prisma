@@ -1948,7 +1948,7 @@ model CompanySettings {
 
   // Ville écrite dans « X, le JJ/MM/AAAA » des rapports, attestations et fiches (par défaut Alger) ;
   // distincte de l'adresse du siège
-  villeDocuments String?
+  villeDocuments String? @default("Alger")
 }
 
 // ============================================================

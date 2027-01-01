@@ -880,7 +880,7 @@ export function ParametresPage() {
         adresse: settings.adresse || '',
         codePostal: settings.codePostal || '',
         ville: settings.ville || '',
-        villeDocuments: settings.villeDocuments || '',
+        villeDocuments: settings.villeDocuments || 'Alger',
         pays: settings.pays || '',
         telephone: settings.telephone || '',
         fax: settings.fax || '',
